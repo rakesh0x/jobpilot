@@ -15,7 +15,7 @@ services:
         value: >-
           default-src 'self'; script-src 'self' 'unsafe-inline';
           style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;
-          font-src 'self' data:; connect-src 'self' https://jobpilot-api.onrender.com;
+          font-src 'self' data:; connect-src 'self' https://jobpilot-api-dw8w.onrender.com;
           frame-ancestors 'none'; base-uri 'self'; form-action 'self'
       - path: /*
         name: X-Content-Type-Options
