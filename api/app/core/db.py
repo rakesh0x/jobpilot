@@ -6,6 +6,7 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
@@ -16,11 +17,24 @@ _engines: dict[str, AsyncEngine] = {}
 _sessionmakers: dict[str, async_sessionmaker[AsyncSession]] = {}
 
 
+def normalize_url(url: str) -> tuple[str, bool]:
+    """asyncpg rejects libpq params (sslmode, channel_binding); strip them and report whether TLS is wanted."""
+    u = make_url(url)
+    q = dict(u.query)
+    sslmode = q.pop("sslmode", None)
+    q.pop("channel_binding", None)
+    tls = sslmode in {"require", "verify-ca", "verify-full"} or q.pop("ssl", None) in {"require", "true"}
+    return u.set(query=q).render_as_string(hide_password=False), tls
+
+
 def _make_engine(url: str, *, pool_size: int, timeout_ms: int, pooled: bool) -> AsyncEngine:
+    url, tls = normalize_url(url)
     connect_args: dict[str, Any] = {
         "timeout": 10,
         "server_settings": {"statement_timeout": str(timeout_ms), "application_name": "jobpilot"},
     }
+    if tls:
+        connect_args["ssl"] = True
     if pooled:
         # PgBouncer transaction mode cannot use prepared statement caches.
         connect_args["statement_cache_size"] = 0

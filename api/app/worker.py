@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.core.config import settings
-from app.core.db import dispose_engines, get_direct_sessionmaker
+from app.core.db import dispose_engines, get_direct_sessionmaker, normalize_url
 from app.core.time import utcnow
 from app.models import DiscoveryRequest, SyncRun, Task, WorkerRun
 from app.sync.handlers import HANDLERS
@@ -141,7 +141,8 @@ async def refresh_discovery_requests() -> None:
 async def run_once(trigger: str, max_seconds: int) -> int:
     sm = get_direct_sessionmaker()
     # The advisory lock lives on its own unpooled connection so it never competes with task sessions.
-    lock_engine = create_async_engine(settings.DATABASE_URL_DIRECT, poolclass=NullPool)
+    lock_url, lock_tls = normalize_url(settings.DATABASE_URL_DIRECT)
+    lock_engine = create_async_engine(lock_url, poolclass=NullPool, connect_args={"ssl": True} if lock_tls else {})
     try:
         async with lock_engine.connect() as lock_conn:
             got = (await lock_conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": WORKER_LOCK_KEY})).scalar()
