@@ -1,0 +1,70 @@
+# Render blueprint: one static site + one free web service. No previews, no workers.
+services:
+  - type: web
+    name: jobpilot-web
+    runtime: static
+    rootDir: web
+    buildCommand: npm ci && npm run build
+    staticPublishPath: out
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: >-
+          default-src 'self'; script-src 'self' 'unsafe-inline';
+          style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;
+          font-src 'self' data:; connect-src 'self' https://jobpilot-api.onrender.com;
+          frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+    previews:
+      generation: off
+
+  - type: web
+    name: jobpilot-api
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: api
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/healthz
+    autoDeploy: true
+    envVars:
+      - key: ENV
+        value: production
+      - key: STORAGE_BACKEND
+        value: postgres
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: LLM_PROVIDER
+        value: openai_compatible
+      - key: LLM_BASE_URL
+        value: https://api.groq.com/openai/v1
+      - key: LLM_API_KEY
+        sync: false
+      - key: LLM_MODEL_SMART
+        sync: false
+      - key: LLM_MODEL_FAST
+        sync: false
+      - key: ADMIN_EMAILS
+        sync: false
+      - key: GITHUB_DISPATCH_TOKEN
+        sync: false
+      - key: GITHUB_REPO
+        sync: false
+      - key: TAVILY_API_KEY
+        sync: false
+    previews:
+      generation: off

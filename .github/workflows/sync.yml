@@ -1,0 +1,45 @@
+name: sync
+on:
+  schedule:
+    - cron: "17 */6 * * *"   # ~every 6 h, off the top of the hour (best-effort on GitHub's side)
+  workflow_dispatch:
+    inputs:
+      trigger: { description: "schedule|dispatch|manual", default: manual }
+      max_seconds: { default: "480" }
+      task: { description: "worker | seed", default: worker }
+
+concurrency: { group: jobpilot-sync, cancel-in-progress: false }
+permissions: { contents: read }
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production
+    defaults: { run: { working-directory: api } }
+    env:
+      DATABASE_URL_DIRECT: ${{ secrets.DATABASE_URL_DIRECT }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL_DIRECT }}
+      ENV: production
+      SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}
+      SEED_DEMO_USER: ${{ secrets.SEED_DEMO_USER }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with: { enable-cache: true, cache-dependency-glob: api/uv.lock }
+      - run: uv sync --frozen
+      - name: Run worker
+        if: ${{ (inputs.task || 'worker') == 'worker' }}
+        run: uv run python -m app.worker --once --trigger "${{ inputs.trigger || 'schedule' }}" --max-seconds "${{ inputs.max_seconds || '480' }}"
+      - name: Seed
+        if: ${{ inputs.task == 'seed' }}
+        run: uv run python -m app.seed
+      - name: Alert on failure
+        if: failure()
+        env: { HOOK: "${{ secrets.ALERT_WEBHOOK_URL }}" }
+        run: |
+          [ -z "$HOOK" ] || curl -sS -X POST -H 'Content-Type: application/json' \
+            -d "{\"text\":\"JobPilot sync failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID\"}" "$HOOK"
