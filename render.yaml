@@ -30,7 +30,7 @@ services:
     name: jobpilot-api
     runtime: docker
     plan: free
-    region: singapore
+    region: ohio
     rootDir: api
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/healthz

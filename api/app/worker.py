@@ -138,6 +138,24 @@ async def refresh_discovery_requests() -> None:
         await session.commit()
 
 
+async def _lock_heartbeat(conn) -> None:
+    # Cloud NATs drop idle TCP flows after a few minutes; the lock connection is otherwise idle for the whole run.
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await conn.execute(text("SELECT 1"))
+        except Exception:
+            log.warning("lock heartbeat failed; lock will be released by the server")
+            return
+
+
+async def _release_lock(conn) -> None:
+    try:
+        await conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": WORKER_LOCK_KEY})
+    except Exception:
+        log.warning("advisory unlock skipped (connection gone; the server already released the lock)")
+
+
 async def run_once(trigger: str, max_seconds: int) -> int:
     sm = get_direct_sessionmaker()
     # The advisory lock lives on its own unpooled connection so it never competes with task sessions.
@@ -171,10 +189,11 @@ async def run_once(trigger: str, max_seconds: int) -> int:
                     row = await session.get(WorkerRun, run_id)
                     row.status, row.exit_reason, row.finished_at = "failed", "schema_mismatch", utcnow()
                     await session.commit()
-                await lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": WORKER_LOCK_KEY})
+                await _release_lock(lock_conn)
                 return 2
             stats = {"claimed": 0, "succeeded": 0, "failed": 0}
             reason, status = "queue_empty", "succeeded"
+            heartbeat = asyncio.create_task(_lock_heartbeat(lock_conn))
             try:
                 async with sm() as session:
                     await reclaim_expired(session)
@@ -190,6 +209,8 @@ async def run_once(trigger: str, max_seconds: int) -> int:
                 status, reason = "failed", "crash"
                 raise
             finally:
+                heartbeat.cancel()
+                await asyncio.gather(heartbeat, return_exceptions=True)
                 async with sm() as session:
                     row = await session.get(WorkerRun, run_id)
                     if row:
@@ -199,7 +220,7 @@ async def run_once(trigger: str, max_seconds: int) -> int:
                             stats["claimed"], stats["succeeded"], stats["failed"],
                         )
                         await session.commit()
-                await lock_conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": WORKER_LOCK_KEY})
+                await _release_lock(lock_conn)
         return 0
     except Exception:
         log.exception("worker infrastructure failure")
