@@ -1,4 +1,4 @@
-.PHONY: install dev api worker seed migrate revision test lint web-build web-dev
+.PHONY: openapi install dev api worker seed migrate revision test lint web-build web-dev
 
 install:
 	cd api && uv sync --extra dev
@@ -35,3 +35,8 @@ web-build:
 
 up:
 	docker compose up -d postgres
+
+# Refresh the API schema and the web types generated from it
+openapi:
+	cd api && uv run python -m app.openapi ../web/openapi.json
+	cd web && npm run gen:types

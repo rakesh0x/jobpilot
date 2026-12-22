@@ -10,6 +10,11 @@ export function detailMessage(body: unknown, fallback = "Request failed"): strin
   return fallback;
 }
 
+export function errorMessage(err: unknown, fallback = "Something went wrong"): string {
+  if (err instanceof ApiError) return detailMessage(err.body, fallback);
+  return "Can't reach the server. Please try again.";
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -103,5 +108,22 @@ export const api = {
     });
   },
 
-  healthz: () => fetch(`${BASE}/api/healthz`).then((r) => r.ok),
+  /** Save an authenticated file. A plain <a href> can't be used: it never sends the bearer token. */
+  download: async (path: string, filename: string) => {
+    const t = token();
+    const res = await fetch(`${BASE}/api${path}`, { headers: t ? { Authorization: `Bearer ${t}` } : {} });
+    if (!res.ok) throw new ApiError(res.status, await res.json().catch(() => null));
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+
+  healthz: async () => {
+    const res = await fetch(`${BASE}/api/healthz`);
+    await res.text(); // drain the body so the browser closes the request
+    return res.ok;
+  },
 };

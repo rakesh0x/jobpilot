@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import html
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -301,8 +302,8 @@ def normalize_raw(
     """Shared RawJob -> NormalizedJob conversion with validation."""
     from app.jobs.canonical import canonicalize_url, detect_ats
 
-    title = (raw.title or "").strip()
-    company = (raw.company or "").strip()
+    title = html.unescape(raw.title or "").strip()
+    company = html.unescape(raw.company or "").strip()
     if not title or not company:
         return None
     if raw.is_lead:

@@ -190,7 +190,8 @@ async def confirm_item(session: AsyncSession, user_id: uuid.UUID, item_id: str) 
     profile = await get_or_create_profile(session, user_id)
     found = False
     for field in ITEM_FIELDS:
-        items = list(getattr(profile, field) or [])
+        # Copy each item: mutating the loaded dicts in place hides the change from SQLAlchemy.
+        items = [dict(i) if isinstance(i, dict) else i for i in getattr(profile, field) or []]
         changed = False
         for item in items:
             if isinstance(item, dict) and str(item.get("id")) == item_id:

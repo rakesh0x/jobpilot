@@ -1,11 +1,12 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/providers";
-import type { Settings } from "@/lib/types";
+import type { MatchPrefs, MatchWeights, Settings } from "@/lib/types";
+import Link from "next/link";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,23 +24,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ChipInput } from "@/components/chip-input";
 import { toast } from "sonner";
-import { Download, Trash2, X, Plus } from "lucide-react";
+import { Download, Trash2 } from "lucide-react";
 
-const WEIGHT_KEYS = [
+const WEIGHT_KEYS: { key: keyof MatchWeights; label: string }[] = [
   { key: "skills", label: "Skills" },
-  { key: "role_relevance", label: "Role Relevance" },
-  { key: "experience_seniority", label: "Experience" },
-  { key: "location_remote", label: "Location" },
-  { key: "education_projects", label: "Education & Projects" },
-  { key: "employment_salary", label: "Employment & Salary" },
+  { key: "role", label: "Role" },
+  { key: "experience", label: "Experience" },
+  { key: "location", label: "Location" },
+  { key: "education_projects", label: "Education and projects" },
+  { key: "employment_salary", label: "Employment type and salary" },
 ];
 
 export default function SettingsPage() {
@@ -53,25 +48,21 @@ export default function SettingsPage() {
     queryFn: () => api.get<Settings>("/settings"),
   });
 
-  const [weights, setWeights] = useState<Record<string, number>>({});
-  const [prefs, setPrefs] = useState<Record<string, unknown>>({});
-  const [newItem, setNewItem] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (settings) {
-      setWeights(settings.match_weights);
-      setPrefs(settings.match_prefs as unknown as Record<string, unknown>);
-    }
-  }, [settings]);
+  // Unsaved edits. Null means the form shows the saved settings.
+  const [draft, setDraft] = useState<Settings | null>(null);
+  const current = draft ?? settings;
 
   const save = useMutation({
-    mutationFn: () =>
-      api.put("/settings", { match_weights: weights, match_prefs: prefs }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["settings"] });
-      toast.success("Settings saved");
+    mutationFn: ({ match_weights, match_prefs }: Settings) =>
+      api.put<Settings>("/settings", { match_weights, match_prefs }),
+    onSuccess: (saved) => {
+      qc.setQueryData(["settings"], saved);
+      setDraft(null);
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+      qc.invalidateQueries({ queryKey: ["overview"] });
+      toast.success("Settings saved. Your matches are updated.");
     },
-    onError: () => toast.error("Failed to save"),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const deleteAccount = useMutation({
@@ -80,9 +71,8 @@ export default function SettingsPage() {
       logout();
       router.replace("/");
     },
+    onError: (e) => toast.error(errorMessage(e)),
   });
-
-  const weightSum = Object.values(weights).reduce((a, b) => a + b, 0);
 
   if (isLoading) {
     return (
@@ -93,31 +83,40 @@ export default function SettingsPage() {
     );
   }
 
-  const arrayFields = [
-    { key: "target_roles", label: "Target Roles" },
-    { key: "preferred_locations", label: "Preferred Locations" },
-    { key: "employment_types", label: "Employment Types" },
-    { key: "excluded_companies", label: "Excluded Companies" },
-    { key: "excluded_title_keywords", label: "Excluded Title Keywords" },
-    { key: "boost_title_keywords", label: "Boost Title Keywords" },
-  ];
+  if (!current) return <p className="p-6 text-muted-foreground">We couldn&apos;t load your settings. Please refresh.</p>;
+
+  const weights = current.match_weights;
+  const prefs = current.match_prefs;
+  const weightSum = WEIGHT_KEYS.reduce((sum, { key }) => sum + weights[key], 0);
+  const setPrefs = (patch: Partial<MatchPrefs>) => setDraft({ ...current, match_prefs: { ...prefs, ...patch } });
+
+  const switches = [
+    { key: "include_stale", label: "Include old listings" },
+    { key: "include_unknown_location", label: "Include jobs with no location" },
+    { key: "hide_agencies", label: "Hide recruitment agencies" },
+  ] as const;
+  const lists = [
+    { key: "excluded_companies", label: "Excluded companies" },
+    { key: "excluded_title_keywords", label: "Excluded title keywords" },
+    { key: "boost_title_keywords", label: "Boosted title keywords" },
+  ] as const;
 
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-3xl">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Settings</h1>
-        <Button onClick={() => save.mutate()} disabled={save.isPending}>
-          Save
+        <Button onClick={() => save.mutate(current)} disabled={!draft || weightSum !== 100 || save.isPending}>
+          {draft ? "Save changes" : "Saved"}
         </Button>
       </div>
 
-      {/* Match Weights */}
+      {/* Match weights */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">
-            Match Weights
+            Match weights
             <span className="ml-2 text-sm font-normal text-muted-foreground">
-              (sum: {weightSum})
+              (total {weightSum})
             </span>
             {weightSum !== 100 && (
               <Badge variant="destructive" className="ml-2 text-xs">
@@ -131,11 +130,14 @@ export default function SettingsPage() {
             <div key={key} className="space-y-1">
               <div className="flex justify-between text-sm">
                 <span>{label}</span>
-                <span className="text-muted-foreground">{weights[key] ?? 0}</span>
+                <span className="text-muted-foreground">{weights[key]}</span>
               </div>
               <Slider
-                value={[weights[key] ?? 0]}
-                onValueChange={(v) => setWeights((p) => ({ ...p, [key]: Array.isArray(v) ? v[0] : v }))}
+                aria-label={label}
+                value={[weights[key]]}
+                onValueChange={(v) => 
+                  setDraft({ ...current, match_weights: { ...weights, [key]: Array.isArray(v) ? v[0] : v } })
+                }
                 min={0}
                 max={100}
                 step={5}
@@ -145,195 +147,54 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
 
-      {/* Match Preferences */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Match Preferences</CardTitle>
+          <CardTitle className="text-base">Match filters</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Target roles, locations and salary are on{" "}
+            <Link href="/app/profile" className="underline">
+              your profile
+            </Link>
+            .
+          </p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-1">
-              <Label>Min Score to Show</Label>
+              <Label htmlFor="min-score">Minimum score to show</Label>
               <Input
+                id="min-score"
                 type="number"
-                value={(prefs.min_score_to_show as number) ?? 40}
-                onChange={(e) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    min_score_to_show: Number(e.target.value),
-                  }))
-                }
+                min={0}
+                max={100}
+                value={prefs.min_score_to_show}
+                onChange={(e) => setPrefs({ min_score_to_show: Number(e.target.value) })}
               />
             </div>
             <div className="space-y-1">
-              <Label>Max Seniority Gap</Label>
+              <Label htmlFor="gap">Levels above yours to include</Label>
               <Input
+                id="gap"
                 type="number"
-                value={(prefs.max_seniority_gap as number) ?? 1}
-                onChange={(e) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    max_seniority_gap: Number(e.target.value),
-                  }))
-                }
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Experience Level</Label>
-              <Select
-                value={(prefs.experience_level as string) ?? ""}
-                onValueChange={(v: string | null) =>
-                  v != null && setPrefs((p) => ({ ...p, experience_level: v }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {["intern", "junior", "mid", "senior", "lead", "principal"].map(
-                    (l) => (
-                      <SelectItem key={l} value={l}>
-                        {l}
-                      </SelectItem>
-                    ),
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label>Remote Preference</Label>
-              <Select
-                value={(prefs.remote_preference as string) ?? ""}
-                onValueChange={(v: string | null) =>
-                  v != null && setPrefs((p) => ({ ...p, remote_preference: v }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Select..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {["any", "remote_only", "hybrid", "on_site"].map((v) => (
-                    <SelectItem key={v} value={v}>
-                      {v.replace(/_/g, " ")}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label>Min Salary</Label>
-              <Input
-                type="number"
-                value={(prefs.min_salary as number) ?? ""}
-                onChange={(e) =>
-                  setPrefs((p) => ({
-                    ...p,
-                    min_salary: e.target.value ? Number(e.target.value) : null,
-                  }))
-                }
-                placeholder="Optional"
+                min={0}
+                max={4}
+                value={prefs.max_seniority_gap}
+                onChange={(e) => setPrefs({ max_seniority_gap: Number(e.target.value) })}
               />
             </div>
           </div>
-
           <Separator />
-
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label>Include Stale Jobs</Label>
-              <Switch
-                checked={(prefs.include_stale as boolean) ?? false}
-                onCheckedChange={(v) =>
-                  setPrefs((p) => ({ ...p, include_stale: v }))
-                }
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Label>Include Unknown Location</Label>
-              <Switch
-                checked={(prefs.include_unknown_location as boolean) ?? true}
-                onCheckedChange={(v) =>
-                  setPrefs((p) => ({ ...p, include_unknown_location: v }))
-                }
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <Label>Hide Agencies</Label>
-              <Switch
-                checked={(prefs.hide_agencies as boolean) ?? true}
-                onCheckedChange={(v) =>
-                  setPrefs((p) => ({ ...p, hide_agencies: v }))
-                }
-              />
-            </div>
+            {switches.map(({ key, label }) => (
+              <div key={key} className="flex items-center justify-between">
+                <Label htmlFor={key}>{label}</Label>
+                <Switch id={key} checked={prefs[key]} onCheckedChange={(v) => setPrefs({ [key]: v })} />
+              </div>
+            ))}
           </div>
-
           <Separator />
-
-          {/* Array fields */}
-          {arrayFields.map(({ key, label }) => (
-            <div key={key} className="space-y-2">
-              <Label>{label}</Label>
-              <div className="flex flex-wrap gap-1">
-                {((prefs[key] as string[]) ?? []).map((item, i) => (
-                  <Badge key={i} variant="secondary" className="gap-1">
-                    {item}
-                    <button
-                      onClick={() =>
-                        setPrefs((p) => ({
-                          ...p,
-                          [key]: ((p[key] as string[]) ?? []).filter(
-                            (_, j) => j !== i,
-                          ),
-                        }))
-                      }
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </Badge>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <Input
-                  value={newItem[key] ?? ""}
-                  onChange={(e) =>
-                    setNewItem((p) => ({ ...p, [key]: e.target.value }))
-                  }
-                  placeholder={`Add ${label.toLowerCase()}...`}
-                  className="max-w-xs"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && newItem[key]?.trim()) {
-                      setPrefs((p) => ({
-                        ...p,
-                        [key]: [
-                          ...((p[key] as string[]) ?? []),
-                          newItem[key].trim(),
-                        ],
-                      }));
-                      setNewItem((p) => ({ ...p, [key]: "" }));
-                    }
-                  }}
-                />
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => {
-                    if (newItem[key]?.trim()) {
-                      setPrefs((p) => ({
-                        ...p,
-                        [key]: [
-                          ...((p[key] as string[]) ?? []),
-                          newItem[key].trim(),
-                        ],
-                      }));
-                      setNewItem((p) => ({ ...p, [key]: "" }));
-                    }
-                  }}
-                >
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
+          {lists.map(({ key, label }) => (
+            <ChipInput key={key} label={label} values={prefs[key]} onChange={(v) => setPrefs({ [key]: v })} />
           ))}
         </CardContent>
       </Card>
@@ -344,9 +205,12 @@ export default function SettingsPage() {
           <CardTitle className="text-base">Account</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <Button variant="outline" render={<a href={`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000"}/api/me/export`} download />}>
+          <Button
+            variant="outline"
+            onClick={() => api.download("/me/export", "jobpilot-export.json").catch((e) => toast.error(errorMessage(e)))}
+          >
             <Download className="h-4 w-4 mr-1" />
-            Export My Data
+            Export my data
           </Button>
           <div>
             <Button
@@ -354,7 +218,7 @@ export default function SettingsPage() {
               onClick={() => setDeleteOpen(true)}
             >
               <Trash2 className="h-4 w-4 mr-1" />
-              Delete Account
+              Delete account
             </Button>
           </div>
         </CardContent>
@@ -363,7 +227,7 @@ export default function SettingsPage() {
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Delete Account</DialogTitle>
+            <DialogTitle>Delete account</DialogTitle>
             <DialogDescription>
               This will permanently delete your account and all data. This cannot
               be undone.
@@ -378,7 +242,7 @@ export default function SettingsPage() {
               onClick={() => deleteAccount.mutate()}
               disabled={deleteAccount.isPending}
             >
-              Delete Forever
+              Delete forever
             </Button>
           </DialogFooter>
         </DialogContent>

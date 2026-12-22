@@ -2,7 +2,8 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { Application } from "@/lib/types";
+import { APPLICATION_STATUSES as STATUSES, type Application } from "@/lib/types";
+import { humanize, timeAgo } from "@/lib/format";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
@@ -10,18 +11,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import Link from "next/link";
 import { Plus } from "lucide-react";
-
-const STATUSES = [
-  "interested",
-  "saved",
-  "preparing",
-  "applied",
-  "assessment",
-  "interview",
-  "offer",
-  "rejected",
-  "withdrawn",
-] as const;
 
 const STATUS_COLORS: Record<string, string> = {
   interested: "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200",
@@ -35,22 +24,13 @@ const STATUS_COLORS: Record<string, string> = {
   withdrawn: "bg-gray-100 text-gray-800 dark:bg-gray-800 dark:text-gray-200",
 };
 
-function timeAgo(date: string) {
-  const diff = Date.now() - new Date(date).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
 function AppCard({ app }: { app: Application }) {
   return (
     <Link href={`/app/application?id=${app.id}`}>
       <Card className="hover:border-primary/50 transition-colors cursor-pointer">
         <CardContent className="p-3 space-y-1">
-          <p className="font-medium text-sm truncate">{app.job_title}</p>
-          <p className="text-xs text-muted-foreground truncate">{app.company_name}</p>
+          <p className="font-medium text-sm truncate">{app.job?.title ?? "Job no longer available"}</p>
+          <p className="text-xs text-muted-foreground truncate">{app.job?.company?.name}</p>
           <div className="flex items-center justify-between">
             <span className="text-xs text-muted-foreground">
               {timeAgo(app.updated_at)}
@@ -138,7 +118,7 @@ export default function ApplicationsPage() {
                       className={STATUS_COLORS[status] ?? ""}
                       variant="secondary"
                     >
-                      {status}
+                      {humanize(status)}
                     </Badge>
                     <span className="text-xs text-muted-foreground">
                       {grouped[status].length}
@@ -164,7 +144,7 @@ export default function ApplicationsPage() {
                     className={STATUS_COLORS[status] ?? ""}
                     variant="secondary"
                   >
-                    {status}
+                    {humanize(status)}
                   </Badge>
                   <span className="text-xs text-muted-foreground">
                     {grouped[status].length}

@@ -1,24 +1,20 @@
 "use client";
 
-import { useState, useCallback, useRef, KeyboardEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
+import { addSkill, confirmItems, itemViews, LIST_SECTIONS, removeItem, type ItemView } from "@/lib/profile-items";
+import { humanize } from "@/lib/format";
+import { JobPreferences } from "@/components/job-preferences";
+import { toast } from "sonner";
 import { useAuth } from "@/lib/providers";
-import type { Profile, ProfileItem, Resume } from "@/lib/types";
+import type { Profile, ProfileImport, Resume } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Accordion,
   AccordionContent,
@@ -29,255 +25,89 @@ import { Upload, X, Loader2, ChevronRight, ChevronLeft, Rocket } from "lucide-re
 
 const STEPS = ["Upload & Links", "Review Profile", "Preferences"] as const;
 
-const REMOTE_OPTIONS = [
-  { value: "any", label: "Any" },
-  { value: "remote_only", label: "Remote only" },
-  { value: "hybrid", label: "Hybrid" },
-  { value: "onsite", label: "On-site" },
-];
-
-const EMP_TYPES = [
-  { value: "full_time", label: "Full-time" },
-  { value: "part_time", label: "Part-time" },
-  { value: "contract", label: "Contract" },
-  { value: "internship", label: "Internship" },
-];
-
-const LEVELS = ["intern", "junior", "mid", "senior", "lead", "executive"];
-
 export default function OnboardingPage() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [step, setStep] = useState(0);
-
-  // Step 1 state
   const [resume, setResume] = useState<Resume | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [parsing, setParsing] = useState(false);
+  const [busy, setBusy] = useState<"upload" | "linkedin" | "next" | "save" | "finish" | null>(null);
   const [linkedinUrl, setLinkedinUrl] = useState("");
   const [githubUrl, setGithubUrl] = useState("");
   const [portfolioUrl, setPortfolioUrl] = useState("");
   const [linkedinText, setLinkedinText] = useState("");
-  const [importingLinkedin, setImportingLinkedin] = useState(false);
-
-  // Step 2 state
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [loadingProfile, setLoadingProfile] = useState(false);
   const [newSkill, setNewSkill] = useState("");
-  const [saving, setSaving] = useState(false);
-
-  // Step 3 state
-  const [roles, setRoles] = useState<string[]>([]);
-  const [roleInput, setRoleInput] = useState("");
-  const [locations, setLocations] = useState<string[]>([]);
-  const [locationInput, setLocationInput] = useState("");
-  const [remote, setRemote] = useState("any");
-  const [empTypes, setEmpTypes] = useState<string[]>(["full_time"]);
-  const [level, setLevel] = useState("mid");
-  const [salary, setSalary] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const handleUpload = useCallback(async (file: File) => {
-    setUploading(true);
+  useEffect(() => {
+    if (!loading && !user) router.replace("/login");
+  }, [loading, user, router]);
+
+  /** Run one step's work with a spinner; on failure say why and stay on the step. */
+  const run = async (name: NonNullable<typeof busy>, work: () => Promise<void>) => {
+    setBusy(name);
     try {
+      await work();
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleUpload = (file: File) =>
+    run("upload", async () => {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await api.upload<Resume>("/resumes", fd);
-      setResume(res);
-      setParsing(true);
-      await api.post(`/profile/from-resume/${res.id}`);
-      setParsing(false);
-    } catch {
-      setParsing(false);
-    } finally {
-      setUploading(false);
-    }
-  }, []);
+      const uploaded = await api.upload<Resume>("/resumes", fd);
+      await api.post<Profile>(`/profile/from-resume/${uploaded.id}`);
+      setResume(uploaded);
+    });
 
-  const handleImportLinkedin = useCallback(async () => {
-    if (!linkedinText.trim()) return;
-    setImportingLinkedin(true);
-    try {
-      await api.post("/profile/imports/linkedin-text", { text: linkedinText });
-    } finally {
-      setImportingLinkedin(false);
-    }
-  }, [linkedinText]);
+  const importLinkedin = () =>
+    run("linkedin", async () => {
+      await api.post<ProfileImport>("/profile/imports/linkedin-text", { text: linkedinText });
+      setLinkedinText("");
+      toast.success("Imported. You can review it in the next step.");
+    });
 
-  const goToStep2 = useCallback(async () => {
-    // Save URLs to profile if any were entered
-    if (linkedinUrl || githubUrl || portfolioUrl) {
-      const updates: Record<string, string> = {};
-      if (linkedinUrl) updates.linkedin_url = linkedinUrl;
-      if (githubUrl) updates.github_url = githubUrl;
-      if (portfolioUrl) updates.portfolio_url = portfolioUrl;
-      await api.put("/profile", updates).catch(() => {});
-      if (githubUrl) {
-        await api.post("/profile/imports/github", { url: githubUrl }).catch(() => {});
+  const goToReview = () =>
+    run("next", async () => {
+      let p = await api.get<Profile>("/profile");
+      if (linkedinUrl || githubUrl || portfolioUrl) {
+        // PUT replaces the whole profile, so send the current one with the links added.
+        p = await api.put<Profile>("/profile", {
+          ...p,
+          linkedin_url: linkedinUrl || p.linkedin_url,
+          github_url: githubUrl || p.github_url,
+          portfolio_url: portfolioUrl || p.portfolio_url,
+        });
+        // These run in the background worker; failing to queue one must not block onboarding.
+        if (githubUrl) await api.post("/profile/imports/github", { url: p.github_url }).catch(() => {});
+        if (portfolioUrl) await api.post("/profile/imports/portfolio", { url: p.portfolio_url }).catch(() => {});
       }
-      if (portfolioUrl) {
-        await api.post("/profile/imports/portfolio", { url: portfolioUrl }).catch(() => {});
-      }
-    }
-    setLoadingProfile(true);
-    try {
-      const p = await api.get<Profile>("/profile");
       setProfile(p);
-      // Pre-fill roles from profile skills for step 3
-      if (p.skills?.length) {
-        setRoles((prev) =>
-          prev.length ? prev : p.skills.slice(0, 3).map((s) => s.label),
-        );
-      }
-    } finally {
-      setLoadingProfile(false);
-    }
-    setStep(1);
-  }, [linkedinUrl, githubUrl, portfolioUrl]);
-
-  const confirmItem = useCallback(
-    async (itemId: string) => {
-      await api.post(`/profile/items/${itemId}/confirm`);
-      setProfile((prev) => {
-        if (!prev) return prev;
-        const patch = (items: ProfileItem[]) =>
-          items.map((i) => (i.id === itemId ? { ...i, confirmed: true } : i));
-        return {
-          ...prev,
-          skills: patch(prev.skills),
-          experience: patch(prev.experience),
-          education: patch(prev.education),
-          projects: patch(prev.projects),
-          certifications: patch(prev.certifications),
-        };
-      });
-    },
-    [],
-  );
-
-  const confirmAll = useCallback(async () => {
-    if (!profile) return;
-    const allItems = [
-      ...profile.skills,
-      ...profile.experience,
-      ...profile.education,
-      ...profile.projects,
-      ...profile.certifications,
-    ].filter((i) => !i.confirmed);
-    await Promise.all(allItems.map((i) => api.post(`/profile/items/${i.id}/confirm`)));
-    setProfile((prev) => {
-      if (!prev) return prev;
-      const patch = (items: ProfileItem[]) =>
-        items.map((i) => ({ ...i, confirmed: true }));
-      return {
-        ...prev,
-        skills: patch(prev.skills),
-        experience: patch(prev.experience),
-        education: patch(prev.education),
-        projects: patch(prev.projects),
-        certifications: patch(prev.certifications),
-      };
+      setStep(1);
     });
-  }, [profile]);
 
-  const removeSkill = useCallback((label: string) => {
-    setProfile((prev) => {
-      if (!prev) return prev;
-      return { ...prev, skills: prev.skills.filter((s) => s.label !== label) };
+  const saveReview = () =>
+    run("save", async () => {
+      setProfile(await api.put<Profile>("/profile", profile));
+      setStep(2);
     });
-  }, []);
 
-  const addSkill = useCallback(() => {
-    const val = newSkill.trim();
-    if (!val || !profile) return;
-    if (profile.skills.some((s) => s.label.toLowerCase() === val.toLowerCase()))
-      return;
-    setProfile((prev) => {
-      if (!prev) return prev;
-      return {
-        ...prev,
-        skills: [
-          ...prev.skills,
-          {
-            id: `new-${Date.now()}`,
-            kind: "skill",
-            label: val,
-            detail: null,
-            source: "manual",
-            confirmed: true,
-          },
-        ],
-      };
-    });
-    setNewSkill("");
-  }, [newSkill, profile]);
-
-  const saveProfile = useCallback(async () => {
-    if (!profile) return;
-    setSaving(true);
-    try {
-      await api.put("/profile", {
-        full_name: profile.full_name,
-        headline: profile.headline,
-        summary: profile.summary,
-        linkedin_url: profile.linkedin_url,
-        github_url: profile.github_url,
-        portfolio_url: profile.portfolio_url,
-        skills: profile.skills.map((s) => ({
-          label: s.label,
-          detail: s.detail,
-        })),
-      });
-    } finally {
-      setSaving(false);
-    }
-    setStep(2);
-  }, [profile]);
-
-  const addChip = (
-    value: string,
-    setter: React.Dispatch<React.SetStateAction<string[]>>,
-    inputSetter: React.Dispatch<React.SetStateAction<string>>,
-  ) => {
-    const val = value.trim();
-    if (!val) return;
-    setter((prev) => (prev.includes(val) ? prev : [...prev, val]));
-    inputSetter("");
-  };
-
-  const handleChipKeyDown = (
-    e: KeyboardEvent<HTMLInputElement>,
-    value: string,
-    setter: React.Dispatch<React.SetStateAction<string[]>>,
-    inputSetter: React.Dispatch<React.SetStateAction<string>>,
-  ) => {
-    if (e.key === "Enter" || e.key === ",") {
-      e.preventDefault();
-      addChip(value, setter, inputSetter);
-    }
-  };
-
-  const handleFinish = useCallback(async () => {
-    setSubmitting(true);
-    try {
-      await api.put("/settings", {
-        match_prefs: {
-          target_roles: roles,
-          preferred_locations: locations,
-          remote_preference: remote,
-          employment_types: empTypes,
-          experience_level: level,
-          min_salary: salary ? Number(salary) : null,
-        },
-      });
-      await api.post("/discovery/start");
+  const finish = () =>
+    run("finish", async () => {
+      await api.put<Profile>("/profile", profile);
+      // Matches against stored jobs are ready now; discovery only looks for more.
+      await api.post("/discovery/start").catch(() => {});
       router.push("/app/jobs");
-    } catch {
-      setSubmitting(false);
-    }
-  }, [roles, locations, remote, empTypes, level, salary, router]);
+    });
+
+  const commitSkill = () => {
+    if (profile) setProfile(addSkill(profile, newSkill));
+    setNewSkill("");
+  };
 
   if (!user) {
     return (
@@ -331,7 +161,17 @@ export default function OnboardingPage() {
               {/* File upload */}
               <div
                 className="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer hover:border-primary transition-colors"
+                role="button"
+                tabIndex={0}
+                aria-label="Upload resume"
                 onClick={() => fileRef.current?.click()}
+                onKeyDown={(e) => e.key === "Enter" && fileRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const f = e.dataTransfer.files[0];
+                  if (f) handleUpload(f);
+                }}
               >
                 <input
                   ref={fileRef}
@@ -341,13 +181,14 @@ export default function OnboardingPage() {
                   onChange={(e) => {
                     const f = e.target.files?.[0];
                     if (f) handleUpload(f);
+                    e.target.value = "";
                   }}
                 />
-                {uploading || parsing ? (
+                {busy === "upload" ? (
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                     <p className="text-sm text-muted-foreground">
-                      {parsing ? "Parsing your resume..." : "Uploading..."}
+                      Reading your resume…
                     </p>
                   </div>
                 ) : resume ? (
@@ -416,10 +257,10 @@ export default function OnboardingPage() {
                     />
                     <Button
                       size="sm"
-                      onClick={handleImportLinkedin}
-                      disabled={!linkedinText.trim() || importingLinkedin}
+                      onClick={importLinkedin}
+                      disabled={linkedinText.trim().length < 20 || busy !== null}
                     >
-                      {importingLinkedin && (
+                      {busy === "linkedin" && (
                         <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                       )}
                       Import
@@ -430,13 +271,13 @@ export default function OnboardingPage() {
 
               <div className="flex justify-end">
                 <Button
-                  onClick={goToStep2}
-                  disabled={!resume || uploading || parsing || loadingProfile}
+                  onClick={goToReview}
+                  disabled={busy !== null}
                 >
-                  {loadingProfile && (
+                  {busy === "next" && (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   )}
-                  Next
+                  {resume ? "Next" : "Continue without a resume"}
                   <ChevronRight className="ml-1 h-4 w-4" />
                 </Button>
               </div>
@@ -449,68 +290,55 @@ export default function OnboardingPage() {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle>Review your profile</CardTitle>
-              <Button size="sm" variant="outline" onClick={confirmAll}>
+              <Button size="sm" variant="outline" onClick={() => setProfile(confirmItems(profile))}>
                 Confirm all
               </Button>
             </CardHeader>
             <CardContent className="space-y-6">
               {/* Basic info */}
               <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <Label>Full name</Label>
-                  <Input
-                    value={profile.full_name ?? ""}
-                    onChange={(e) =>
-                      setProfile({ ...profile, full_name: e.target.value })
-                    }
-                  />
-                </div>
-                <div>
-                  <Label>Headline</Label>
-                  <Input
-                    value={profile.headline ?? ""}
-                    onChange={(e) =>
-                      setProfile({ ...profile, headline: e.target.value })
-                    }
-                  />
-                </div>
-              </div>
-              <div>
-                <Label>Summary</Label>
-                <Textarea
-                  rows={3}
-                  value={profile.summary ?? ""}
-                  onChange={(e) =>
-                    setProfile({ ...profile, summary: e.target.value })
-                  }
-                />
+                {(
+                  [
+                    ["full_name", "Full name"],
+                    ["email", "Email"],
+                    ["phone", "Phone"],
+                    ["location", "Location"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <div key={key} className="space-y-1">
+                    <Label htmlFor={key}>{label}</Label>
+                    <Input
+                      id={key}
+                      value={profile[key] ?? ""}
+                      onChange={(e) => setProfile({ ...profile, [key]: e.target.value || null })}
+                    />
+                  </div>
+                ))}
               </div>
 
               {/* Skills */}
               <div>
                 <Label className="mb-2 block">Skills</Label>
                 <div className="flex flex-wrap gap-1.5 mb-2">
-                  {profile.skills.map((s) => (
+                  {itemViews(profile, "skills").map((s) => (
                     <Badge
                       key={s.id}
                       variant={s.confirmed ? "default" : "outline"}
                       className="gap-1 cursor-default"
                     >
                       {s.label}
-                      {s.source && (
-                        <span className="text-[10px] opacity-60">
-                          {s.source}
-                        </span>
-                      )}
                       {!s.confirmed && (
                         <button
                           className="text-[10px] underline ml-1"
-                          onClick={() => confirmItem(s.id)}
+                          onClick={() => setProfile(confirmItems(profile, s.id))}
                         >
                           confirm
                         </button>
                       )}
-                      <button onClick={() => removeSkill(s.label)}>
+                      <button
+                        aria-label={`Remove ${s.label}`}
+                        onClick={() => setProfile(removeItem(profile, "skills", s.id))}
+                      >
                         <X className="h-3 w-3" />
                       </button>
                     </Badge>
@@ -524,46 +352,33 @@ export default function OnboardingPage() {
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
-                        addSkill();
+                        commitSkill();
                       }
                     }}
                   />
-                  <Button size="sm" onClick={addSkill}>
+                  <Button size="sm" onClick={commitSkill}>
                     Add
                   </Button>
                 </div>
               </div>
 
-              {/* Experience */}
-              <ItemSection
-                title="Experience"
-                items={profile.experience}
-                onConfirm={confirmItem}
-              />
-
-              {/* Education */}
-              <ItemSection
-                title="Education"
-                items={profile.education}
-                onConfirm={confirmItem}
-              />
-
-              {/* Projects */}
-              {profile.projects.length > 0 && (
+              {LIST_SECTIONS.map(({ key, label }) => (
                 <ItemSection
-                  title="Projects"
-                  items={profile.projects}
-                  onConfirm={confirmItem}
+                  key={key}
+                  title={label}
+                  items={itemViews(profile, key)}
+                  onConfirm={(id) => setProfile(confirmItems(profile, id))}
+                  onRemove={(id) => setProfile(removeItem(profile, key, id))}
                 />
-              )}
+              ))}
 
               <div className="flex justify-between">
                 <Button variant="outline" onClick={() => setStep(0)}>
                   <ChevronLeft className="mr-1 h-4 w-4" />
                   Back
                 </Button>
-                <Button onClick={saveProfile} disabled={saving}>
-                  {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                <Button onClick={saveReview} disabled={busy !== null}>
+                  {busy === "save" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   Next
                   <ChevronRight className="ml-1 h-4 w-4" />
                 </Button>
@@ -573,148 +388,21 @@ export default function OnboardingPage() {
         )}
 
         {/* Step 3 */}
-        {step === 2 && (
+        {step === 2 && profile && (
           <Card>
             <CardHeader>
               <CardTitle>Set your preferences</CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
-              {/* Target roles */}
-              <div>
-                <Label className="mb-2 block">Target roles</Label>
-                <div className="flex flex-wrap gap-1.5 mb-2">
-                  {roles.map((r) => (
-                    <Badge key={r} variant="secondary" className="gap-1">
-                      {r}
-                      <button
-                        onClick={() =>
-                          setRoles((prev) => prev.filter((x) => x !== r))
-                        }
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </Badge>
-                  ))}
-                </div>
-                <Input
-                  placeholder="Type a role and press Enter..."
-                  value={roleInput}
-                  onChange={(e) => setRoleInput(e.target.value)}
-                  onKeyDown={(e) =>
-                    handleChipKeyDown(e, roleInput, setRoles, setRoleInput)
-                  }
-                />
-              </div>
-
-              {/* Locations */}
-              <div>
-                <Label className="mb-2 block">Preferred locations</Label>
-                <div className="flex flex-wrap gap-1.5 mb-2">
-                  {locations.map((l) => (
-                    <Badge key={l} variant="secondary" className="gap-1">
-                      {l}
-                      <button
-                        onClick={() =>
-                          setLocations((prev) => prev.filter((x) => x !== l))
-                        }
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </Badge>
-                  ))}
-                </div>
-                <Input
-                  placeholder="Type a city and press Enter..."
-                  value={locationInput}
-                  onChange={(e) => setLocationInput(e.target.value)}
-                  onKeyDown={(e) =>
-                    handleChipKeyDown(
-                      e,
-                      locationInput,
-                      setLocations,
-                      setLocationInput,
-                    )
-                  }
-                />
-              </div>
-
-              {/* Remote */}
-              <div>
-                <Label className="mb-2 block">Remote preference</Label>
-                <Select value={remote} onValueChange={(v: string | null) => v != null && setRemote(v)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {REMOTE_OPTIONS.map((o) => (
-                      <SelectItem key={o.value} value={o.value}>
-                        {o.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Employment types */}
-              <div>
-                <Label className="mb-2 block">Employment types</Label>
-                <div className="flex flex-wrap gap-4">
-                  {EMP_TYPES.map((t) => (
-                    <label key={t.value} className="flex items-center gap-2">
-                      <Checkbox
-                        checked={empTypes.includes(t.value)}
-                        onCheckedChange={(checked) =>
-                          setEmpTypes((prev) =>
-                            checked
-                              ? [...prev, t.value]
-                              : prev.filter((x) => x !== t.value),
-                          )
-                        }
-                      />
-                      <span className="text-sm">{t.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              {/* Level */}
-              <div>
-                <Label className="mb-2 block">Experience level</Label>
-                <Select value={level} onValueChange={(v: string | null) => v != null && setLevel(v)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {LEVELS.map((l) => (
-                      <SelectItem key={l} value={l}>
-                        {l.charAt(0).toUpperCase() + l.slice(1)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {/* Salary */}
-              <div>
-                <Label htmlFor="salary">
-                  Minimum salary expectation (optional)
-                </Label>
-                <Input
-                  id="salary"
-                  type="number"
-                  placeholder="e.g. 80000"
-                  value={salary}
-                  onChange={(e) => setSalary(e.target.value)}
-                />
-              </div>
+              <JobPreferences profile={profile} onChange={setProfile} />
 
               <div className="flex justify-between">
                 <Button variant="outline" onClick={() => setStep(1)}>
                   <ChevronLeft className="mr-1 h-4 w-4" />
                   Back
                 </Button>
-                <Button onClick={handleFinish} disabled={submitting}>
-                  {submitting ? (
+                <Button onClick={finish} disabled={busy !== null || !profile.target_roles.length}>
+                  {busy === "finish" ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   ) : (
                     <Rocket className="mr-2 h-4 w-4" />
@@ -734,10 +422,12 @@ function ItemSection({
   title,
   items,
   onConfirm,
+  onRemove,
 }: {
   title: string;
-  items: ProfileItem[];
+  items: ItemView[];
   onConfirm: (id: string) => void;
+  onRemove: (id: string) => void;
 }) {
   if (!items.length) return null;
   return (
@@ -758,7 +448,7 @@ function ItemSection({
             <div className="flex items-center gap-1 shrink-0">
               {item.source && (
                 <Badge variant="outline" className="text-[10px]">
-                  {item.source}
+                  {humanize(item.source)}
                 </Badge>
               )}
               {!item.confirmed && (
@@ -771,6 +461,9 @@ function ItemSection({
                   Confirm
                 </Button>
               )}
+              <button aria-label={`Remove ${item.label}`} onClick={() => onRemove(item.id)}>
+                <X className="h-3 w-3" />
+              </button>
             </div>
           </div>
         ))}

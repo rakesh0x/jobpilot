@@ -140,11 +140,51 @@ def _normalize_whitespace(text: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+_DATE_TOKEN = r"(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{4}|\d{1,2}/\d{4}|(?:19|20)\d{2}(?:-(?:0[1-9]|1[0-2])(?!\d))?)"
+_DATE_RANGE_RE = re.compile(
+    rf"\(?\b(?P<start>{_DATE_TOKEN})\s*(?:-|–|—|to)\s*(?P<end>{_DATE_TOKEN}|present|current|now|ongoing|today)\b\)?",
+    re.I,
+)
+_PHONE_RE = re.compile(r"(?<![\w/.-])\+?\(?\d[\d\s().-]{6,18}\d(?![\w/])")
+_TITLE_WORD_RE = re.compile(
+    r"\b(intern|engineer|developer|analyst|manager|designer|architect|scientist|consultant|programmer|"
+    r"administrator|researcher|associate|specialist|director|lead)\b",
+    re.I,
+)
+_DEGREE_RE = re.compile(
+    r"\b(bachelor|master|b\.?\s?tech|m\.?\s?tech|b\.?sc|m\.?sc|b\.?s|m\.?s|b\.?e|m\.?e|b\.?a|m\.?a|mba|bca|mca|"
+    r"ph\.?d|doctorate|diploma|associate degree)\b",
+    re.I,
+)
+
+
+def _find_phone(text: str) -> str | None:
+    """First phone-like number; date ranges and years are never phone numbers."""
+    for line in text.splitlines():
+        for match in _PHONE_RE.finditer(_DATE_RANGE_RE.sub(" ; ", line)):
+            value = match.group(0).strip()
+            if 10 <= len(re.sub(r"\D", "", value)) <= 15:
+                return value
+    return None
+
+
+def _split_dates(line: str) -> tuple[str, str | None, str | None]:
+    match = _DATE_RANGE_RE.search(line)
+    if not match:
+        return line, None, None
+    rest = f"{line[: match.start()]} {line[match.end():]}".strip(" ,|-–—()")
+    return rest, match["start"], match["end"]
+
+
+def _split_fields(line: str) -> list[str]:
+    parts = re.split(r"\s*\|\s*|\s+at\s+|\s+[-–—]\s+|\s*,\s*", line, flags=re.I)
+    return [p.strip(" ,|") for p in parts if p.strip(" ,|")]
+
+
 def heuristic_extract(text: str) -> dict[str, Any]:
     """No-LLM fallback: section heuristics + dictionary skills."""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     email_match = re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text)
-    phone_match = re.search(r"(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3,5}\)?[\s.-]?)?\d{3}[\s.-]?\d{4}", text)
     linkedin_match = re.search(r"(?:https?://)?(?:[\w]+\.)?linkedin\.com/in/[\w\-_%]+/?", text, re.I)
     github_match = re.search(r"(?:https?://)?(?:www\.)?github\.com/[\w\-]+/?", text, re.I)
     name = lines[0] if lines else None
@@ -193,30 +233,48 @@ def heuristic_extract(text: str) -> dict[str, Any]:
     education = []
     for line in sections["education"][:5]:
         if len(line) > 4 and not line.lower().startswith(("cgpa", "gpa")):
-            education.append({"institution": line, "degree": None, "field": None, "start": None, "end": None})
+            rest, start, end = _split_dates(line)
+            parts = _split_fields(rest)
+            degree = next((p for p in parts if _DEGREE_RE.search(p)), None)
+            others = [p for p in parts if p != degree]
+            education.append(
+                {
+                    "institution": ", ".join(others) or rest,
+                    "degree": degree,
+                    "field": None,
+                    "start": start,
+                    "end": end,
+                }
+            )
 
     def parse_entries(entries: list[str]) -> list[dict[str, Any]]:
-        out = []
+        out: list[dict[str, Any]] = []
         for line in entries:
-            if len(line) < 4:
+            if len(line) < 4 or line[0] in "•*-–·":
                 continue
-            if "|" in line or " at " in line.lower():
-                parts = [p.strip() for p in re.split(r"\|| at ", line, maxsplit=1, flags=re.I)]
-                out.append(
-                    {
-                        "company": parts[1] if len(parts) > 1 else line,
-                        "title": parts[0],
-                        "start": None,
-                        "end": None,
-                        "description": None,
-                    }
-                )
-            elif any(k in line.lower() for k in ("intern", "engineer", "developer", "analyst", "manager", "designer")):
-                out.append({"company": None, "title": line, "start": None, "end": None, "description": None})
+            rest, start, end = _split_dates(line)
+            if not rest and start:
+                # Dates on their own line belong to the entry above.
+                if out and not out[-1]["start"]:
+                    out[-1].update(start=start, end=end)
+                continue
+            # Prose bullets often contain " at " or "engineers"; headings are short.
+            if len(rest) > 100 or rest.endswith("."):
+                continue
+            parts = _split_fields(rest)
+            title = next((p for p in parts if _TITLE_WORD_RE.search(p)), None)
+            structured = start is not None or "|" in line or re.search(r"\sat\s", line, re.I)
+            if title is None and not structured:
+                continue
+            if title is None:
+                title = parts[0] if len(parts) > 1 else None
+            company = next((p for p in parts if p != title), None)
+            out.append({"company": company, "title": title, "start": start, "end": end, "description": None})
         return out[:8]
 
-    experience = parse_entries(sections["experience"])
-    internships = [e for e in parse_entries(sections["experience"]) if e.get("title") and "intern" in str(e["title"]).lower()]
+    entries = parse_entries(sections["experience"])
+    internships = [e for e in entries if re.search(r"\bintern", str(e["title"] or ""), re.I)]
+    experience = [e for e in entries if e not in internships]
     projects = []
     for line in sections["projects"][:5]:
         if len(line) > 3:
@@ -234,7 +292,7 @@ def heuristic_extract(text: str) -> dict[str, Any]:
     contact = {
         "name": name,
         "email": email_match.group(0) if email_match else None,
-        "phone": phone_match.group(0).strip() if phone_match else None,
+        "phone": _find_phone(text),
         "linkedin_url": linkedin_match.group(0) if linkedin_match else None,
         "github_url": github_match.group(0) if github_match else None,
         "portfolio_url": None,

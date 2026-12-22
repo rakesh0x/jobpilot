@@ -1,27 +1,26 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api, detailMessage } from "@/lib/api";
-import type {
-  ApplicationDetail,
-  ApplicationEvent,
-  Materials,
+import { api, detailMessage, errorMessage } from "@/lib/api";
+import {
+  APPLICATION_STATUSES,
+  type Application,
+  type ApplicationEvent,
+  type ApplicationUpdate,
+  type Material,
+  type MaterialSave,
 } from "@/lib/types";
+import { humanize, timeAgo } from "@/lib/format";
+import { SimpleSelect } from "@/components/simple-select";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -30,6 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import Link from "next/link";
 import { toast } from "sonner";
 import {
   ExternalLink,
@@ -40,29 +40,6 @@ import {
   Clock,
 } from "lucide-react";
 
-const STATUSES = [
-  "interested",
-  "saved",
-  "preparing",
-  "applied",
-  "assessment",
-  "interview",
-  "offer",
-  "rejected",
-  "withdrawn",
-];
-
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-
-function timeAgo(date: string) {
-  const diff = Date.now() - new Date(date).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
 function ApplicationContent() {
   const params = useSearchParams();
   const router = useRouter();
@@ -70,9 +47,10 @@ function ApplicationContent() {
   const id = params.get("id");
   const jobId = params.get("job_id");
 
-  const [appId, setAppId] = useState(id);
+  const appId = id;
   const [generating, setGenerating] = useState(false);
-  const [streamText, setStreamText] = useState<Record<string, string>>({});
+  const [streamText, setStreamText] = useState("");
+  const [flagged, setFlagged] = useState<{ term: string; message: string }[]>([]);
   const [showApplyPrompt, setShowApplyPrompt] = useState(false);
   const [materialsTab, setMaterialsTab] = useState("resume");
   const [editedMaterials, setEditedMaterials] = useState<Record<string, string>>({});
@@ -83,16 +61,15 @@ function ApplicationContent() {
       api
         .post<{ id: string }>("/applications", { job_id: jobId, status: "interested" })
         .then((r) => {
-          setAppId(r.id);
           router.replace(`/app/application?id=${r.id}`);
         })
-        .catch((e) => toast.error("Failed to create application"));
+        .catch((e) => toast.error(errorMessage(e)));
     }
   }, [jobId, appId, router]);
 
   const { data: app, isLoading } = useQuery({
     queryKey: ["application", appId],
-    queryFn: () => api.get<ApplicationDetail>(`/applications/${appId}`),
+    queryFn: () => api.get<Application>(`/applications/${appId}`),
     enabled: !!appId,
   });
 
@@ -104,29 +81,28 @@ function ApplicationContent() {
 
   const { data: materials, refetch: refetchMaterials } = useQuery({
     queryKey: ["materials", appId],
-    queryFn: () => api.get<Materials>(`/applications/${appId}/materials`),
+    queryFn: () => api.get<Material[]>(`/applications/${appId}/materials`),
     enabled: !!appId,
   });
 
-  const updateStatus = useMutation({
-    mutationFn: (status: string) =>
-      api.patch(`/applications/${appId}`, { status }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["application", appId] });
+  const update = useMutation({
+    mutationFn: (body: ApplicationUpdate) => api.patch<Application>(`/applications/${appId}`, body),
+    onSuccess: (saved) => {
+      qc.setQueryData(["application", appId], saved);
       qc.invalidateQueries({ queryKey: ["application-events", appId] });
+      qc.invalidateQueries({ queryKey: ["applications"] });
+      qc.invalidateQueries({ queryKey: ["overview"] });
     },
-  });
-
-  const updateNotes = useMutation({
-    mutationFn: (notes: string) =>
-      api.patch(`/applications/${appId}`, { notes }),
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const saveMaterial = useMutation({
     mutationFn: ({ kind, content }: { kind: string; content: string }) =>
-      api.put(`/applications/${appId}/materials/${kind}`, { content }),
-    onSuccess: () => {
-      refetchMaterials();
+      api.put(`/applications/${appId}/materials/${kind}`, { content_md: content } satisfies MaterialSave),
+    onError: (e) => toast.error(errorMessage(e)),
+    onSuccess: async (_saved, { kind }) => {
+      await refetchMaterials();
+      setEditedMaterials((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== kind)));
       toast.success("Material saved");
     },
   });
@@ -134,7 +110,8 @@ function ApplicationContent() {
   const handleGenerate = useCallback(async () => {
     if (!appId) return;
     setGenerating(true);
-    setStreamText({});
+    setStreamText("");
+    setFlagged([]);
     try {
       const res = await api.stream(`/applications/${appId}/materials/generate`);
       if (!res.ok) {
@@ -159,11 +136,12 @@ function ApplicationContent() {
           if (!line.trim()) continue;
           try {
             const evt = JSON.parse(line);
-            if (evt.type === "chunk" && evt.section) {
-              setStreamText((prev) => ({
-                ...prev,
-                [evt.section]: (prev[evt.section] ?? "") + evt.text,
-              }));
+            if (evt.type === "chunk") {
+              setStreamText((prev) => prev + evt.text);
+            } else if (evt.type === "done") {
+              setEditedMaterials({});
+              setFlagged(evt.flagged ?? []);
+              toast.success("Materials ready");
             } else if (evt.type === "error") {
               toast.error(evt.message ?? "Generation error");
             }
@@ -172,22 +150,28 @@ function ApplicationContent() {
           }
         }
       }
-      refetchMaterials();
-    } catch (e) {
-      toast.error("Stream failed");
+      await refetchMaterials();
+      qc.invalidateQueries({ queryKey: ["application", appId] });
+      qc.invalidateQueries({ queryKey: ["application-events", appId] });
+    } catch {
+      toast.error("The connection dropped while generating. Please try again.");
     } finally {
+      setStreamText("");
       setGenerating(false);
     }
-  }, [appId, refetchMaterials]);
+  }, [appId, qc, refetchMaterials]);
 
   const handleApplyClick = useCallback(() => {
     if (!app?.job?.apply_url || !appId) return;
-    window.open(app.job.apply_url, "_blank");
+    window.open(app.job.apply_url, "_blank", "noopener");
     api.post(`/applications/${appId}/apply-link-opened`).catch(() => {});
     setShowApplyPrompt(true);
   }, [app, appId]);
 
-  if (isLoading || !appId) {
+  const download = (file: string) =>
+    api.download(`/applications/${appId}/materials/${file}`, file).catch((e) => toast.error(errorMessage(e)));
+
+  if (isLoading || (!appId && jobId)) {
     return (
       <div className="p-4 md:p-6 space-y-4">
         <Skeleton className="h-8 w-64" />
@@ -198,34 +182,26 @@ function ApplicationContent() {
 
   if (!app) return <div className="p-6">Application not found</div>;
 
-  const matContent = (kind: string) =>
-    editedMaterials[kind] ??
-    streamText[kind] ??
-    (materials as Record<string, string | null> | undefined)?.[kind] ??
-    "";
+  const savedContent = (kind: string) => materials?.find((m) => m.kind === kind)?.content_md ?? "";
+  const matContent = (kind: string) => editedMaterials[kind] ?? savedContent(kind);
 
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-4xl">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold">{app.job_title}</h1>
-        <p className="text-muted-foreground">{app.company_name}</p>
+        <h1 className="text-2xl font-bold">{app.job ? <Link href={`/app/job?id=${app.job_id}`} className="hover:underline">{app.job.title}</Link> : "Job no longer available"}</h1>
+        <p className="text-muted-foreground">{app.job?.company?.name}</p>
       </div>
 
       {/* Status + Actions */}
       <div className="flex flex-wrap items-center gap-3">
-        <Select value={app.status} onValueChange={(v) => { if (v) updateStatus.mutate(v); }}>
-          <SelectTrigger className="w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {STATUSES.map((s) => (
-              <SelectItem key={s} value={s}>
-                {s}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <SimpleSelect
+          label="Status"
+          className="w-40"
+          value={app.status}
+          onChange={(status) => update.mutate({ status: status as ApplicationUpdate["status"] })}
+          options={APPLICATION_STATUSES.map((s) => ({ value: s as string, label: humanize(s) }))}
+        />
 
         {app.job?.apply_url && (
           <Button variant="outline" onClick={handleApplyClick}>
@@ -233,6 +209,18 @@ function ApplicationContent() {
             Apply
           </Button>
         )}
+        <div className="flex items-center gap-2">
+          <Label htmlFor="follow-up">Follow up on</Label>
+          <Input
+            id="follow-up"
+            type="date"
+            className="w-40"
+            value={app.next_follow_up_at?.slice(0, 10) ?? ""}
+            onChange={(e) =>
+              update.mutate({ next_follow_up_at: e.target.value ? `${e.target.value}T12:00:00Z` : null })
+            }
+          />
+        </div>
       </div>
 
       {/* Notes */}
@@ -246,7 +234,7 @@ function ApplicationContent() {
             placeholder="Add notes..."
             onBlur={(e) => {
               if (e.target.value !== (app.notes ?? "")) {
-                updateNotes.mutate(e.target.value);
+                update.mutate({ notes: e.target.value });
               }
             }}
           />
@@ -271,13 +259,29 @@ function ApplicationContent() {
             ) : (
               <Sparkles className="h-4 w-4 mr-1" />
             )}
-            {generating ? "Generating..." : "Generate Materials"}
+            {generating ? "Generating…" : "Generate with AI"}
           </Button>
+
+          {generating && streamText && (
+            <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{streamText}</pre>
+          )}
+          {flagged.length > 0 && (
+            <div className="rounded-md border border-orange-500/50 p-3 text-sm">
+              <p className="font-medium">Check these before sending: they aren&apos;t on your confirmed profile.</p>
+              <ul className="mt-1 list-disc pl-5">
+                {flagged.map((f) => (
+                  <li key={f.term}>
+                    {f.term}: {f.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <Tabs value={materialsTab} onValueChange={setMaterialsTab}>
             <TabsList>
               <TabsTrigger value="resume">Resume</TabsTrigger>
-              <TabsTrigger value="cover_letter">Cover Letter</TabsTrigger>
+              <TabsTrigger value="cover_letter">Cover letter</TabsTrigger>
               <TabsTrigger value="answers">Answers</TabsTrigger>
             </TabsList>
             {["resume", "cover_letter", "answers"].map((kind) => (
@@ -290,9 +294,7 @@ function ApplicationContent() {
                       [kind]: e.target.value,
                     }))
                   }
-                  placeholder={
-                    generating ? "Generating..." : "Generate materials first"
-                  }
+                  placeholder="Generate a draft, or write your own here."
                   className="min-h-[300px] font-mono text-sm"
                 />
                 <div className="flex gap-2">
@@ -304,26 +306,30 @@ function ApplicationContent() {
                         content: matContent(kind),
                       })
                     }
-                    disabled={!matContent(kind)}
+                    disabled={!matContent(kind).trim() || editedMaterials[kind] === undefined || saveMaterial.isPending}
                   >
                     Save
                   </Button>
-                  <a
-                    href={`${BASE}/api/applications/${appId}/materials/${kind}.docx`}
-                    download
-                    className="inline-flex items-center justify-center h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] font-medium border border-border bg-background hover:bg-muted"
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!savedContent(kind) || editedMaterials[kind] !== undefined}
+                    title="Save first to download the latest version"
+                    onClick={() => download(`${kind}.docx`)}
                   >
                     <Download className="h-3 w-3" />
                     DOCX
-                  </a>
-                  <a
-                    href={`${BASE}/api/applications/${appId}/materials/${kind}.pdf`}
-                    download
-                    className="inline-flex items-center justify-center h-7 gap-1 rounded-[min(var(--radius-md),12px)] px-2.5 text-[0.8rem] font-medium border border-border bg-background hover:bg-muted"
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!savedContent(kind) || editedMaterials[kind] !== undefined}
+                    title="Save first to download the latest version"
+                    onClick={() => download(`${kind}.pdf`)}
                   >
                     <Download className="h-3 w-3" />
                     PDF
-                  </a>
+                  </Button>
                 </div>
               </TabsContent>
             ))}
@@ -349,10 +355,12 @@ function ApplicationContent() {
                 >
                   <div className="w-2 h-2 mt-1.5 rounded-full bg-primary shrink-0" />
                   <div>
-                    <span className="font-medium">{evt.kind.replace(/_/g, " ")}</span>
-                    {evt.detail && (
-                      <span className="text-muted-foreground ml-1">
-                        — {evt.detail}
+                    <span className="font-medium">{humanize(evt.kind)}</span>
+                    {(evt.to_status || evt.note) && (
+                      <span className="text-muted-foreground ml-2">
+                        {[evt.to_status && `${evt.from_status ? `${humanize(evt.from_status)} → ` : ""}${humanize(evt.to_status)}`, evt.note]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </span>
                     )}
                     <p className="text-xs text-muted-foreground">
@@ -384,7 +392,7 @@ function ApplicationContent() {
             </Button>
             <Button
               onClick={() => {
-                updateStatus.mutate("applied");
+                update.mutate({ status: "applied" });
                 setShowApplyPrompt(false);
                 toast.success("Marked as applied");
               }}

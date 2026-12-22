@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/providers";
 import { Button } from "@/components/ui/button";
@@ -27,7 +28,11 @@ const NAV = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
   const router = useRouter();
-  const pathname = usePathname();
+  const pathname = usePathname().replace(/(.)\/$/, "$1"); // export uses trailing slashes
+
+  useEffect(() => {
+    if (!loading && !user) router.replace("/login");
+  }, [loading, user, router]);
 
   if (loading) {
     return (
@@ -37,13 +42,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user) {
-    if (typeof window !== "undefined") router.replace("/login");
-    return null;
-  }
+  if (!user) return null;
 
   const isActive = (href: string) =>
-    href === "/app" ? pathname === "/app" : pathname.startsWith(href);
+    href === "/app"
+      ? pathname === "/app"
+      : pathname.startsWith(href) || pathname === href.replace(/s$/, ""); // /app/job, /app/application
 
   return (
     <div className="flex min-h-screen">
@@ -120,6 +124,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               onClick={logout}
             >
               <LogOut className="h-4 w-4" />
+              <span className="sr-only">Sign out</span>
             </Button>
           </div>
         </header>

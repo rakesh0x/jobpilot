@@ -2,7 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { Overview } from "@/lib/types";
+import type { FollowUp, Overview } from "@/lib/types";
+import { timeAgo } from "@/lib/format";
+import { ScoreRing } from "@/components/score-ring";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,19 +19,11 @@ import {
   Sparkles,
   AlertTriangle,
   CheckCircle,
+  MessagesSquare,
 } from "lucide-react";
 
-function timeAgo(date: string) {
-  const diff = Date.now() - new Date(date).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
-
 export default function OverviewPage() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: ["overview"],
     queryFn: () => api.get<Overview>("/overview"),
   });
@@ -47,53 +41,53 @@ export default function OverviewPage() {
     );
   }
 
-  if (!data) return null;
+  if (!data) {
+    return (
+      <div className="p-6 space-y-3 text-muted-foreground">
+        <p>We couldn&apos;t load your overview.</p>
+        <Button variant="outline" onClick={() => refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
 
+  const { counts, sync } = data;
   const stats = [
-    {
-      label: "Total Jobs",
-      value: data.total_jobs,
-      icon: Briefcase,
-      href: "/app/jobs",
-    },
-    {
-      label: "Matches",
-      value: data.visible_matches,
-      icon: Target,
-      href: "/app/jobs",
-    },
-    {
-      label: "Saved",
-      value: data.saved_count,
-      icon: Bookmark,
-      href: "/app/jobs?saved=true",
-    },
-    {
-      label: "Applied",
-      value: data.applied_count,
-      icon: Send,
-      href: "/app/applications",
-    },
-    {
-      label: "New",
-      value: data.new_since_last_visit,
-      icon: Sparkles,
-      href: "/app/jobs?sort=newest",
-    },
+    { label: "Matches", value: counts.visible_matches, icon: Target, href: "/app/jobs" },
+    { label: "Saved", value: counts.saved, icon: Bookmark, href: "/app/jobs?saved=true" },
+    { label: "Applications", value: counts.applications, icon: Briefcase, href: "/app/applications" },
+    { label: "Applied", value: counts.applied, icon: Send, href: "/app/applications" },
+    { label: "Interviews", value: counts.interviews, icon: MessagesSquare, href: "/app/applications" },
   ];
+  const enabled = sync.sources.filter((s) => s.enabled);
+  const paused = enabled.filter((s) => s.paused).length;
+  const followUps = data.follow_ups as unknown as FollowUp[];
 
   return (
     <div className="p-4 md:p-6 space-y-6">
       <h1 className="text-2xl font-bold">Overview</h1>
 
-      {data.sync_status.overdue && (
+      {!data.profile_complete && (
+        <Alert>
+          <Sparkles className="h-4 w-4" />
+          <AlertDescription>
+            <span>
+              Add your skills, target roles and location to get better matches.{" "}
+              <Link href="/onboarding" className="underline">
+                Finish your profile
+              </Link>
+            </span>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {sync.overdue && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
           <AlertDescription>
-            Job discovery delayed
-            {data.sync_status.last_success_at
-              ? ` — last updated ${timeAgo(data.sync_status.last_success_at)}`
-              : ""}
+            Job discovery is delayed
+            {sync.last_successful_run_at ? `. Last updated ${timeAgo(sync.last_successful_run_at)}.` : "."}
           </AlertDescription>
         </Alert>
       )}
@@ -116,37 +110,77 @@ export default function OverviewPage() {
         ))}
       </div>
 
-      {/* Sync status */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Source Health</CardTitle>
+          <CardTitle className="text-base">Top matches</CardTitle>
         </CardHeader>
-        <CardContent className="space-y-2">
-          <div className="flex items-center gap-2">
-            <CheckCircle className="h-4 w-4 text-green-500" />
-            <span className="text-sm">
-              {data.sync_status.sources_ok} / {data.sync_status.sources_total} sources
-              active
-            </span>
-            {data.sync_status.sources_paused > 0 && (
-              <Badge variant="secondary">
-                {data.sync_status.sources_paused} paused
-              </Badge>
-            )}
-          </div>
-          {data.sync_status.last_success_at && (
+        <CardContent className="space-y-1">
+          {data.top_matches.length === 0 && (
             <p className="text-sm text-muted-foreground">
-              Last sync: {timeAgo(data.sync_status.last_success_at)}
+              No matches yet. {data.next_run_hint ?? "Complete your profile to see jobs here."}
             </p>
           )}
+          {data.top_matches.map((job) => (
+            <Link
+              key={job.id}
+              href={`/app/job?id=${job.id}`}
+              className="flex items-center gap-3 rounded-md p-2 hover:bg-accent"
+            >
+              {job.match && <ScoreRing score={job.match.score} size={36} />}
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{job.title}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {[job.company?.name, job.location].filter(Boolean).join(" · ")}
+                </p>
+              </div>
+            </Link>
+          ))}
         </CardContent>
       </Card>
 
-      {/* Quick actions */}
+      {followUps.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Follow-ups</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-1">
+            {followUps.map((f) => (
+              <Link
+                key={f.application_id}
+                href={`/app/application?id=${f.application_id}`}
+                className="flex items-center justify-between gap-3 rounded-md p-2 text-sm hover:bg-accent"
+              >
+                <span className="truncate">{f.job_title}</span>
+                <Badge variant={f.overdue ? "destructive" : "secondary"}>
+                  {f.next_follow_up_at && new Date(f.next_follow_up_at).toLocaleDateString()}
+                </Badge>
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Job sources</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-2 text-sm">
+          <div className="flex items-center gap-2">
+            <CheckCircle className="h-4 w-4 text-green-500" />
+            {enabled.length - paused} of {sync.sources.length} sources active
+            {paused > 0 && <Badge variant="secondary">{paused} paused</Badge>}
+          </div>
+          <p className="text-muted-foreground">
+            Last sync: {timeAgo(sync.last_successful_run_at, "not yet")}
+            {data.next_run_hint && `. ${data.next_run_hint}`}
+          </p>
+        </CardContent>
+      </Card>
+
       <div className="flex flex-wrap gap-3">
-        <Button render={<Link href="/app/jobs" />}>Discover Jobs</Button>
-        <Button variant="outline" render={<Link href="/app/applications" />}>Applications</Button>
-        <Button variant="outline" render={<Link href="/app/profile" />}>Profile</Button>
+        <Button render={<Link href="/app/jobs" />} nativeButton={false}>Discover jobs</Button>
+        <Button variant="outline" render={<Link href="/app/applications" />} nativeButton={false}>Applications</Button>
+        <Button variant="outline" render={<Link href="/app/profile" />} nativeButton={false}>Profile</Button>
       </div>
     </div>
   );

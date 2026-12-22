@@ -26,3 +26,7 @@ data/
 
 # OS
 .DS_Store
+
+# Playwright
+web/test-results/
+web/playwright-report/

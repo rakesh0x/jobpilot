@@ -2,7 +2,7 @@
 
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { JobsResponse, JobDetail, JobCard } from "@/lib/types";
+import type { FeedbackIn, FeedbackResponse, JobsResponse, JobDetail, JobCard } from "@/lib/types";
 
 interface JobFilters {
   q?: string;
@@ -43,43 +43,10 @@ export function useJob(id: string | null) {
   });
 }
 
-export function useJobActions() {
-  const qc = useQueryClient();
-
-  const save = useMutation({
-    mutationFn: (id: string) => api.post(`/jobs/${id}/save`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
+export function useJobFeedback(id: string) {
+  return useMutation({
+    mutationFn: (body: FeedbackIn) => api.post<FeedbackResponse>(`/jobs/${id}/feedback`, body),
   });
-
-  const unsave = useMutation({
-    mutationFn: (id: string) => api.post(`/jobs/${id}/unsave`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
-  });
-
-  const hide = useMutation({
-    mutationFn: ({ id, reasons }: { id: string; reasons: string[] }) =>
-      api.post(`/jobs/${id}/hide`, { reasons }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
-  });
-
-  const unhide = useMutation({
-    mutationFn: (id: string) => api.post(`/jobs/${id}/unhide`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
-  });
-
-  const feedback = useMutation({
-    mutationFn: ({
-      id,
-      rating,
-      reasons,
-    }: {
-      id: string;
-      rating: "up" | "down";
-      reasons?: string[];
-    }) => api.post(`/jobs/${id}/feedback`, { rating, reasons }),
-  });
-
-  return { save, unsave, hide, unhide, feedback };
 }
 
 export function useOptimisticToggle(
@@ -112,6 +79,10 @@ export function useOptimisticToggle(
         },
       );
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: ["jobs"] }),
+    onSettled: (_data, _err, id) => {
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+      qc.invalidateQueries({ queryKey: ["job", id] });
+      qc.invalidateQueries({ queryKey: ["overview"] });
+    },
   });
 }

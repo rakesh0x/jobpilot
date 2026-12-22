@@ -1,9 +1,9 @@
 "use client";
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import { useState, createContext, useContext, useCallback, useEffect } from "react";
-import { api, setToken, getToken } from "./api";
+import { api, ApiError, setToken, getToken } from "./api";
 import type { User } from "./types";
 import { Toaster } from "@/components/ui/sonner";
 
@@ -28,6 +28,7 @@ export function useAuth() {
 function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
     if (!getToken()) {
@@ -35,9 +36,12 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     api
-      .get<{ user: User }>("/auth/me")
-      .then((r) => setUser(r.user))
-      .catch(() => setToken(null))
+      .get<User>("/auth/me")
+      .then(setUser)
+      .catch((err) => {
+        // Only a rejected token ends the session; an unreachable server must not.
+        if (err instanceof ApiError && err.status === 401) setToken(null);
+      })
       .finally(() => setLoading(false));
   }, []);
 
@@ -50,7 +54,8 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     api.post("/auth/logout").catch(() => {});
     setToken(null);
     setUser(null);
-  }, []);
+    queryClient.clear(); // never show one account's data to the next
+  }, [queryClient]);
 
   return (
     <AuthContext.Provider value={{ user, loading, login, logout }}>
@@ -59,42 +64,41 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Warmup: check if API is awake
-function WarmupProvider({ children }: { children: React.ReactNode }) {
-  const [awake, setAwake] = useState(true);
+// The free API host sleeps when idle and takes up to a minute to wake. Say so without
+// hiding the page: requests already in flight complete once it is up.
+function WarmupNotice() {
+  const [waking, setWaking] = useState(false);
 
   useEffect(() => {
-    let cancelled = false;
-    let attempts = 0;
-    const check = async () => {
-      try {
-        await api.healthz();
-        if (!cancelled) setAwake(true);
-      } catch {
-        if (!cancelled) {
-          setAwake(false);
-          attempts++;
-          if (attempts < 20) setTimeout(check, 3000);
-        }
+    let done = false;
+    let retry: ReturnType<typeof setTimeout>;
+    const slow = setTimeout(() => !done && setWaking(true), 2500);
+    const check = async (attempt: number) => {
+      const ok = await api.healthz().catch(() => false);
+      if (done) return;
+      if (ok || attempt >= 20) {
+        done = true;
+        clearTimeout(slow);
+        setWaking(false);
+      } else {
+        setWaking(true);
+        retry = setTimeout(() => check(attempt + 1), 3000);
       }
     };
-    check();
-    return () => { cancelled = true; };
+    check(1);
+    return () => {
+      done = true;
+      clearTimeout(slow);
+      clearTimeout(retry);
+    };
   }, []);
 
-  if (!awake) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center space-y-3">
-          <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full mx-auto" />
-          <p className="text-muted-foreground">Waking up the server&hellip;</p>
-          <p className="text-xs text-muted-foreground">This may take up to a minute on first load</p>
-        </div>
-      </div>
-    );
-  }
-
-  return <>{children}</>;
+  if (!waking) return null;
+  return (
+    <div role="status" className="fixed inset-x-0 top-0 z-50 bg-primary px-4 py-2 text-center text-sm text-primary-foreground">
+      Waking up the server… this can take up to a minute.
+    </div>
+  );
 }
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -113,9 +117,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
       <QueryClientProvider client={queryClient}>
-        <WarmupProvider>
-          <AuthProvider>{children}</AuthProvider>
-        </WarmupProvider>
+        <WarmupNotice />
+        <AuthProvider>{children}</AuthProvider>
         <Toaster />
       </QueryClientProvider>
     </ThemeProvider>

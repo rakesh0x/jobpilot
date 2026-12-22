@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Search,
@@ -10,8 +11,6 @@ import {
   BookmarkCheck,
   EyeOff,
   Eye,
-  ThumbsUp,
-  ThumbsDown,
   ExternalLink,
   FileText,
   RefreshCw,
@@ -25,13 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { SimpleSelect } from "@/components/simple-select";
 import {
   Sheet,
   SheetContent,
@@ -42,31 +35,29 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ScoreRing } from "@/components/score-ring";
 import { useJobs, useOptimisticToggle } from "@/hooks/use-jobs";
-import { api } from "@/lib/api";
-import type { DiscoveryRequest, JobCard } from "@/lib/types";
-
-function timeAgo(dateStr: string | null): string {
-  if (!dateStr) return "";
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
+import { api, errorMessage } from "@/lib/api";
+import {
+  EMPLOYMENT_OPTIONS,
+  LEVEL_OPTIONS,
+  REMOTE_OPTIONS,
+  type DiscoveryRequest,
+  type DiscoveryStart,
+  type JobCard,
+} from "@/lib/types";
+import { humanize, timeAgo } from "@/lib/format";
+import { toast } from "sonner";
 
 function formatSalary(job: JobCard): string | null {
   if (!job.salary_min && !job.salary_max) return null;
-  const cur = job.salary_currency ?? "USD";
+  const cur = job.salary_currency ? `${job.salary_currency} ` : ""; // never guess a currency
   const fmt = (n: number) => {
     if (n >= 1000) return `${Math.round(n / 1000)}k`;
     return String(n);
   };
   if (job.salary_min && job.salary_max)
-    return `${cur} ${fmt(job.salary_min)}–${fmt(job.salary_max)}`;
-  if (job.salary_min) return `${cur} ${fmt(job.salary_min)}+`;
-  return `${cur} up to ${fmt(job.salary_max!)}`;
+    return `${cur}${fmt(job.salary_min)}–${fmt(job.salary_max)}`;
+  if (job.salary_min) return `${cur}${fmt(job.salary_min)}+`;
+  return `${cur}up to ${fmt(job.salary_max!)}`;
 }
 
 const DISCOVERY_STATUS_COLORS: Record<string, string> = {
@@ -108,6 +99,37 @@ const defaultFilters: Filters = {
   saved: false,
   hidden: false,
 };
+
+const ANY = { value: "any", label: "Any" };
+const SORT_OPTIONS = [
+  { value: "best_fit", label: "Best fit" },
+  { value: "newest", label: "Newest" },
+  { value: "confidence", label: "Hiring confidence" },
+];
+const POSTED_OPTIONS = [
+  { value: "any", label: "Any time" },
+  { value: "7", label: "7 days" },
+  { value: "14", label: "14 days" },
+  { value: "30", label: "30 days" },
+];
+const SOURCE_NAMES: Record<string, string> = {
+  greenhouse: "Greenhouse",
+  lever: "Lever",
+  ashby: "Ashby",
+  workable: "Workable",
+  smartrecruiters: "SmartRecruiters",
+  yc: "Y Combinator",
+  hn: "Hacker News",
+  remotive: "Remotive",
+  remoteok: "RemoteOK",
+  jobicy: "Jobicy",
+  himalayas: "Himalayas",
+  wwr: "We Work Remotely",
+  workingnomads: "Working Nomads",
+  tavily_linkedin: "LinkedIn",
+  tavily_indeed: "Indeed",
+};
+const SOURCE_OPTIONS = [ANY, ...Object.entries(SOURCE_NAMES).map(([value, label]) => ({ value, label }))];
 
 function FilterPanel({
   filters,
@@ -153,74 +175,47 @@ function FilterPanel({
       </div>
       <div>
         <Label className="text-xs font-medium">Remote</Label>
-        <Select value={filters.remote} onValueChange={(v) => set("remote", v ?? "")}>
-          <SelectTrigger className="mt-1">
-            <SelectValue placeholder="Any" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="any">Any</SelectItem>
-            <SelectItem value="remote">Remote</SelectItem>
-            <SelectItem value="hybrid">Hybrid</SelectItem>
-            <SelectItem value="onsite">Onsite</SelectItem>
-          </SelectContent>
-        </Select>
+        <SimpleSelect
+          label="Remote"
+          className="mt-1 w-full"
+          value={filters.remote || "any"}
+          onChange={(v: string) => set("remote", v)}
+          options={[ANY, ...REMOTE_OPTIONS.filter((o) => o.value !== "any")]}
+        />
       </div>
       <div>
         <Label className="text-xs font-medium">Employment Type</Label>
-        <Select value={filters.type} onValueChange={(v) => set("type", v ?? "")}>
-          <SelectTrigger className="mt-1">
-            <SelectValue placeholder="Any" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="any">Any</SelectItem>
-            <SelectItem value="full_time">Full-time</SelectItem>
-            <SelectItem value="part_time">Part-time</SelectItem>
-            <SelectItem value="contract">Contract</SelectItem>
-            <SelectItem value="internship">Internship</SelectItem>
-          </SelectContent>
-        </Select>
+        <SimpleSelect
+          label="Type"
+          className="mt-1 w-full"
+          value={filters.type || "any"}
+          onChange={(v: string) => set("type", v)}
+          options={[ANY, ...EMPLOYMENT_OPTIONS]}
+        />
       </div>
       <div>
         <Label className="text-xs font-medium">Level</Label>
-        <Select value={filters.level} onValueChange={(v) => set("level", v ?? "")}>
-          <SelectTrigger className="mt-1">
-            <SelectValue placeholder="Any" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="any">Any</SelectItem>
-            <SelectItem value="intern">Intern</SelectItem>
-            <SelectItem value="junior">Junior</SelectItem>
-            <SelectItem value="mid">Mid</SelectItem>
-            <SelectItem value="senior">Senior</SelectItem>
-            <SelectItem value="lead">Lead</SelectItem>
-            <SelectItem value="principal">Principal</SelectItem>
-          </SelectContent>
-        </Select>
+        <SimpleSelect
+          label="Level"
+          className="mt-1 w-full"
+          value={filters.level || "any"}
+          onChange={(v: string) => set("level", v)}
+          options={[ANY, ...LEVEL_OPTIONS]}
+        />
       </div>
       <div>
         <Label className="text-xs font-medium">Source</Label>
-        <Select value={filters.source} onValueChange={(v) => set("source", v ?? "")}>
-          <SelectTrigger className="mt-1">
-            <SelectValue placeholder="Any" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="any">Any</SelectItem>
-            <SelectItem value="greenhouse">Greenhouse</SelectItem>
-            <SelectItem value="lever">Lever</SelectItem>
-            <SelectItem value="ashby">Ashby</SelectItem>
-            <SelectItem value="remotive">Remotive</SelectItem>
-            <SelectItem value="remoteok">RemoteOK</SelectItem>
-            <SelectItem value="yc">YC</SelectItem>
-            <SelectItem value="hn">HN</SelectItem>
-            <SelectItem value="himalayas">Himalayas</SelectItem>
-            <SelectItem value="wwr">WWR</SelectItem>
-            <SelectItem value="jobicy">Jobicy</SelectItem>
-          </SelectContent>
-        </Select>
+        <SimpleSelect
+          label="Source"
+          className="mt-1 w-full"
+          value={filters.source || "any"}
+          onChange={(v: string) => set("source", v)}
+          options={SOURCE_OPTIONS}
+        />
       </div>
       <div>
         <Label className="text-xs font-medium">
-          Min Score: {filters.min_score}
+          Min score: {filters.min_score || "your default"}
         </Label>
         <Slider
           value={filters.min_score}
@@ -232,38 +227,28 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Posted Within</Label>
-        <Select
-          value={filters.posted_within}
-          onValueChange={(v) => set("posted_within", v ?? "")}
-        >
-          <SelectTrigger className="mt-1">
-            <SelectValue placeholder="Any time" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="any">Any time</SelectItem>
-            <SelectItem value="7">7 days</SelectItem>
-            <SelectItem value="14">14 days</SelectItem>
-            <SelectItem value="30">30 days</SelectItem>
-          </SelectContent>
-        </Select>
+        <Label className="text-xs font-medium">Posted within</Label>
+        <SimpleSelect
+          label="Posted within"
+          className="mt-1 w-full"
+          value={filters.posted_within || "any"}
+          onChange={(v: string) => set("posted_within", v)}
+          options={POSTED_OPTIONS}
+        />
       </div>
       <div>
         <Label className="text-xs font-medium">Sort</Label>
-        <Select value={filters.sort} onValueChange={(v) => set("sort", v ?? "best_fit")}>
-          <SelectTrigger className="mt-1">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="best_fit">Best Fit</SelectItem>
-            <SelectItem value="newest">Newest</SelectItem>
-            <SelectItem value="confidence">Confidence</SelectItem>
-          </SelectContent>
-        </Select>
+        <SimpleSelect
+          label="Sort"
+          className="mt-1 w-full"
+          value={filters.sort}
+          onChange={(v: string) => set("sort", v)}
+          options={SORT_OPTIONS}
+        />
       </div>
       <Separator />
       <div className="flex items-center justify-between">
-        <Label className="text-xs font-medium">Include Stale</Label>
+        <Label className="text-xs font-medium">Include old listings</Label>
         <Switch
           checked={filters.include_stale}
           onCheckedChange={(v) => set("include_stale", v)}
@@ -271,7 +256,7 @@ function FilterPanel({
       </div>
       <Separator />
       <div className="space-y-2">
-        <Label className="text-xs font-medium">Quick Filters</Label>
+        <Label className="text-xs font-medium">Quick filters</Label>
         <div className="flex gap-2">
           <Button
             variant={filters.saved ? "default" : "outline"}
@@ -326,9 +311,13 @@ function JobCardItem({
         <div className="flex-1 min-w-0">
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <h3 className="font-semibold text-sm truncate">{job.title}</h3>
+              <h3 className="font-semibold text-sm truncate">
+                <Link href={`/app/job?id=${job.id}`} className="hover:underline">
+                  {job.title}
+                </Link>
+              </h3>
               <p className="text-sm text-muted-foreground truncate">
-                {job.company_name}
+                {job.company?.name}
               </p>
             </div>
             <div className="flex shrink-0 gap-1">
@@ -336,6 +325,7 @@ function JobCardItem({
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7"
+                aria-label={job.saved ? "Unsave job" : "Save job"}
                 onClick={(e) => {
                   e.stopPropagation();
                   saveMut.mutate(job.id);
@@ -351,6 +341,7 @@ function JobCardItem({
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7"
+                aria-label={job.hidden ? "Unhide job" : "Hide job"}
                 onClick={(e) => {
                   e.stopPropagation();
                   hideMut.mutate(job.id);
@@ -365,19 +356,19 @@ function JobCardItem({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-            {job.primary_location && (
+            {job.location && (
               <Badge variant="secondary" className="text-xs">
-                {job.primary_location}
+                {job.location}
               </Badge>
             )}
             {job.remote_type && (
               <Badge variant="outline" className="text-xs capitalize">
-                {job.remote_type}
+                {humanize(job.remote_type)}
               </Badge>
             )}
             {job.employment_type && (
               <Badge variant="outline" className="text-xs capitalize">
-                {job.employment_type.replace("_", " ")}
+                {humanize(job.employment_type)}
               </Badge>
             )}
             {salary && (
@@ -387,7 +378,7 @@ function JobCardItem({
             )}
             {job.is_stale && (
               <Badge variant="destructive" className="text-xs">
-                Stale
+                Old listing
               </Badge>
             )}
             {job.confidence_band && (
@@ -395,7 +386,7 @@ function JobCardItem({
                 variant="outline"
                 className="text-xs"
               >
-                {job.confidence_band}
+                {job.confidence_band} confidence
               </Badge>
             )}
           </div>
@@ -407,7 +398,7 @@ function JobCardItem({
           <div className="flex items-center gap-2 mt-2">
             <span className="text-xs text-muted-foreground">{freshness}</span>
             <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-              {job.source}
+              {SOURCE_NAMES[job.source] ?? humanize(job.source)}
             </Badge>
           </div>
           <div className="flex gap-1 mt-2">
@@ -441,7 +432,21 @@ function JobCardItem({
 }
 
 export default function DiscoverPage() {
-  const [filters, setFilters] = useState<Filters>(defaultFilters);
+  return (
+    <Suspense>
+      <Discover />
+    </Suspense>
+  );
+}
+
+function Discover() {
+  const params = useSearchParams();
+  const router = useRouter();
+  const [filters, setFilters] = useState<Filters>({
+    ...defaultFilters,
+    saved: params.get("saved") === "true",
+    sort: params.get("sort") ?? defaultFilters.sort,
+  });
   const [selectedIdx, setSelectedIdx] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -466,7 +471,7 @@ export default function DiscoverPage() {
     return f;
   }, [filters]);
 
-  const { data, isLoading, fetchNextPage, hasNextPage, isFetchingNextPage } =
+  const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } =
     useJobs(apiFilters);
 
   const allJobs = useMemo(
@@ -494,6 +499,9 @@ export default function DiscoverPage() {
   useEffect(() => {
     function handleKey(e: KeyboardEvent) {
       const tag = (e.target as HTMLElement).tagName;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // Enter on a focused link or button must keep its own meaning.
+      if (e.key === "Enter" && (tag === "A" || tag === "BUTTON")) return;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
 
       if (e.key === "j") {
@@ -522,12 +530,12 @@ export default function DiscoverPage() {
         }
       } else if (e.key === "Enter" && allJobs[selectedIdx]) {
         e.preventDefault();
-        window.location.href = `/app/job?id=${allJobs[selectedIdx].id}`;
+        router.push(`/app/job?id=${allJobs[selectedIdx].id}`);
       }
     }
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [allJobs, selectedIdx, qc]);
+  }, [allJobs, selectedIdx, qc, router]);
 
   // Scroll selected card into view
   useEffect(() => {
@@ -541,7 +549,7 @@ export default function DiscoverPage() {
   const { data: discovery } = useQuery({
     queryKey: ["discovery-latest"],
     queryFn: () =>
-      api.get<DiscoveryRequest>("/discovery/latest").catch(() => null),
+      api.get<DiscoveryRequest | null>("/discovery/latest").catch(() => null),
     refetchInterval: (query) => {
       const d = query.state.data;
       if (d && (d.status === "queued" || d.status === "running")) return 5000;
@@ -550,9 +558,12 @@ export default function DiscoverPage() {
   });
 
   const startDiscovery = useMutation({
-    mutationFn: () => api.post<DiscoveryRequest>("/discovery/start"),
-    onSuccess: () =>
-      qc.invalidateQueries({ queryKey: ["discovery-latest"] }),
+    mutationFn: () => api.post<DiscoveryStart>("/discovery/start"),
+    onSuccess: ({ request }) => {
+      qc.invalidateQueries({ queryKey: ["discovery-latest"] });
+      toast.success(request.message ?? "Discovery started", { description: request.next_run_hint ?? undefined });
+    },
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const handleFiltersChange = useCallback((f: Filters) => {
@@ -561,7 +572,7 @@ export default function DiscoverPage() {
   }, []);
 
   return (
-    <div className="flex h-[calc(100vh-4rem)]">
+    <div className="flex h-[calc(100dvh-7.5rem)] md:h-dvh">
       {/* Desktop sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 overflow-y-auto border-r p-4">
         <h2 className="font-semibold text-sm mb-2">Filters</h2>
@@ -575,6 +586,7 @@ export default function DiscoverPage() {
           {/* Mobile filter button */}
           <Sheet>
             <SheetTrigger
+              aria-label="Filters"
               className="lg:hidden inline-flex items-center justify-center h-8 w-8 rounded-lg border border-border bg-background hover:bg-muted"
             >
               <SlidersHorizontal className="h-4 w-4" />
@@ -595,7 +607,7 @@ export default function DiscoverPage() {
                 className={`text-xs ${DISCOVERY_STATUS_COLORS[discovery.status] ?? ""}`}
                 variant="secondary"
               >
-                {discovery.status.replace("_", " ")}
+                {humanize(discovery.status)}
               </Badge>
             )}
             <Button
@@ -608,7 +620,7 @@ export default function DiscoverPage() {
               ) : (
                 <RefreshCw className="h-4 w-4 mr-1" />
               )}
-              Discover Jobs
+              Discover jobs
             </Button>
           </div>
         </div>
@@ -628,7 +640,15 @@ export default function DiscoverPage() {
                 </div>
               </Card>
             ))}
-          {!isLoading && allJobs.length === 0 && (
+          {isError && (
+            <div className="text-center py-12 text-muted-foreground space-y-3">
+              <p>We couldn&apos;t load jobs.</p>
+              <Button variant="outline" onClick={() => refetch()}>
+                Try again
+              </Button>
+            </div>
+          )}
+          {!isLoading && !isError && allJobs.length === 0 && (
             <div className="text-center py-12 text-muted-foreground">
               <p className="text-lg font-medium">No jobs found</p>
               <p className="text-sm mt-1">

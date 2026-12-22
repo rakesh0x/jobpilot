@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/providers";
-import { api, ApiError, detailMessage } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
 import type { AuthResponse, Profile } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,7 +38,12 @@ function LoginInner() {
   const router = useRouter();
 
   useEffect(() => {
-    if (!auth.loading && auth.user) router.replace("/app");
+    if (auth.loading || !auth.user) return;
+    // New accounts go through onboarding first; also covers a fresh login below.
+    api
+      .get<Profile>("/profile")
+      .then((p) => router.replace(p.target_roles.length || p.skills.length ? "/app" : "/onboarding"))
+      .catch(() => router.replace("/app"));
   }, [auth.loading, auth.user, router]);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -49,25 +54,8 @@ function LoginInner() {
       const endpoint = mode === "register" ? "/auth/register" : "/auth/login";
       const res = await api.post<AuthResponse>(endpoint, { email, password });
       auth.login(res.token, res.user);
-
-      // Check if profile exists to decide where to redirect
-      try {
-        const profile = await api.get<Profile>("/profile");
-        if (profile && profile.confirmed) {
-          router.replace("/app");
-        } else {
-          router.replace("/onboarding");
-        }
-      } catch {
-        router.replace("/onboarding");
-      }
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(detailMessage(err.body, `Error ${err.status}`));
-      } else {
-        setError("Network error");
-      }
-    } finally {
+      setError(errorMessage(err));
       setSubmitting(false);
     }
   }
@@ -122,10 +110,10 @@ function LoginInner() {
                   id="password"
                   type="password"
                   required
-                  minLength={6}
+                  minLength={mode === "register" ? 8 : undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 6 characters"
+                  placeholder={mode === "register" ? "At least 8 characters" : undefined}
                   autoComplete={
                     mode === "register" ? "new-password" : "current-password"
                   }

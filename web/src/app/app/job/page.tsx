@@ -2,7 +2,7 @@
 
 import { Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Bookmark,
@@ -11,7 +11,6 @@ import {
   FileText,
   Calendar,
   Eye,
-  Clock,
   CheckCircle2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,19 +20,12 @@ import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ScoreRing } from "@/components/score-ring";
 import { useJob, useOptimisticToggle } from "@/hooks/use-jobs";
-import { api } from "@/lib/api";
-import type { Application } from "@/lib/types";
-
-function timeAgo(dateStr: string | null): string {
-  if (!dateStr) return "—";
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ago`;
-}
+import { api, errorMessage } from "@/lib/api";
+import type { Application, MatchComponent, MatchExplanation } from "@/lib/types";
+import { humanize, timeAgo } from "@/lib/format";
+import { MatchFeedback } from "@/components/match-feedback";
+import DOMPurify from "dompurify";
+import { toast } from "sonner";
 
 function formatDate(dateStr: string | null): string {
   if (!dateStr) return "—";
@@ -44,10 +36,23 @@ function formatDate(dateStr: string | null): string {
   });
 }
 
+function ExplanationList({ title, items, tone = "" }: { title: string; items?: string[]; tone?: string }) {
+  if (!items?.length) return null;
+  return (
+    <div>
+      <p className="text-xs font-medium text-muted-foreground mb-1">{title}</p>
+      <ul className={`text-sm space-y-1 ${tone}`}>
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function JobDetailContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const qc = useQueryClient();
   const id = searchParams.get("id");
   const { data: job, isLoading } = useJob(id);
   const saveMut = useOptimisticToggle(
@@ -66,6 +71,7 @@ function JobDetailContent() {
     onSuccess: (app) => {
       router.push(`/app/application?id=${app.id}`);
     },
+    onError: (e) => toast.error(errorMessage(e)),
   });
 
   const applyClicked = useMutation({
@@ -88,15 +94,19 @@ function JobDetailContent() {
       <div className="max-w-4xl mx-auto p-4 text-center py-20">
         <p className="text-muted-foreground">Job not found</p>
         <Button variant="link" onClick={() => router.push("/app/jobs")}>
-          Back to Discover
+          Back to jobs
         </Button>
       </div>
     );
   }
 
+  const explanation = (job.match?.explanation ?? {}) as MatchExplanation;
+  const components = (job.match?.components ?? {}) as unknown as Record<string, MatchComponent>;
+  const company = job.company_detail;
+
   const handleApply = () => {
     if (job.apply_url) {
-      window.open(job.apply_url, "_blank");
+      window.open(job.apply_url, "_blank", "noopener");
       if (job.application_id) {
         applyClicked.mutate(job.application_id);
       }
@@ -113,16 +123,16 @@ function JobDetailContent() {
         className="mb-4"
       >
         <ArrowLeft className="h-4 w-4 mr-1" />
-        Back to Discover
+        Back to jobs
       </Button>
 
       <div className="flex flex-col sm:flex-row sm:items-start gap-4 mb-6">
         <div className="flex-1">
           <h1 className="text-2xl font-bold">{job.title}</h1>
-          <p className="text-lg text-muted-foreground">{job.company_name}</p>
+          <p className="text-lg text-muted-foreground">{job.company?.name}</p>
           <div className="flex flex-wrap gap-1.5 mt-2">
-            {job.primary_location && (
-              <Badge variant="secondary">{job.primary_location}</Badge>
+            {job.location && (
+              <Badge variant="secondary">{job.location}</Badge>
             )}
             {job.remote_type && (
               <Badge variant="outline" className="capitalize">
@@ -131,15 +141,15 @@ function JobDetailContent() {
             )}
             {job.employment_type && (
               <Badge variant="outline" className="capitalize">
-                {job.employment_type.replace("_", " ")}
+                {humanize(job.employment_type)}
               </Badge>
             )}
-            {job.seniority && (
+            {job.experience_level && (
               <Badge variant="outline" className="capitalize">
-                {job.seniority}
+                {job.experience_level}
               </Badge>
             )}
-            {job.is_stale && <Badge variant="destructive">Stale</Badge>}
+            {job.is_stale && <Badge variant="destructive">Old listing</Badge>}
             {!job.is_active && <Badge variant="destructive">No longer listed</Badge>}
           </div>
         </div>
@@ -147,6 +157,7 @@ function JobDetailContent() {
           <Button
             variant="outline"
             size="icon"
+            aria-label={job.saved ? "Unsave job" : "Save job"}
             onClick={() => saveMut.mutate(job.id)}
           >
             {job.saved ? (
@@ -176,16 +187,20 @@ function JobDetailContent() {
         {/* Main content */}
         <div className="lg:col-span-2 space-y-6">
           {/* Description */}
-          {job.description_html && (
+          {(job.description_html || job.description) && (
             <Card>
               <CardHeader>
                 <CardTitle>Description</CardTitle>
               </CardHeader>
               <CardContent>
-                <div
-                  className="prose prose-sm dark:prose-invert max-w-none"
-                  dangerouslySetInnerHTML={{ __html: job.description_html }}
-                />
+                {job.description_html ? (
+                  <div
+                    className="rich-text"
+                    dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(job.description_html) }}
+                  />
+                ) : (
+                  <p className="whitespace-pre-line text-sm">{job.description}</p>
+                )}
               </CardContent>
             </Card>
           )}
@@ -229,10 +244,10 @@ function JobDetailContent() {
                           {String(req.min_years)}+ years
                         </p>
                       )}
-                      {req.education && (
+                      {req.education != null && (
                         <p className="text-sm">
                           <span className="font-medium">Education: </span>
-                          {String(req.education)}
+                          {humanize(String(req.education))}
                         </p>
                       )}
                     </>
@@ -255,59 +270,33 @@ function JobDetailContent() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <p className="text-sm whitespace-pre-line">
-                  {job.match.explanation}
-                </p>
-                {job.match.components &&
-                  Object.keys(job.match.components).length > 0 && (
-                    <>
-                      <Separator />
-                      <div className="space-y-1">
-                        <p className="text-xs font-medium text-muted-foreground">
-                          Score Breakdown
-                        </p>
-                        {Object.entries(job.match.components).map(
-                          ([key, val]) => (
-                            <div
-                              key={key}
-                              className="flex justify-between text-sm"
-                            >
-                              <span className="capitalize">
-                                {key.replace(/_/g, " ")}
-                              </span>
-                              <span className="font-mono">{val}</span>
-                            </div>
-                          ),
-                        )}
-                      </div>
-                    </>
-                  )}
-                {job.match_gaps && job.match_gaps.length > 0 && (
-                  <>
-                    <Separator />
-                    <div>
-                      <p className="text-xs font-medium text-muted-foreground mb-1">
-                        Gaps
-                      </p>
-                      <ul className="text-sm space-y-0.5">
-                        {job.match_gaps.map((g) => (
-                          <li key={g} className="text-orange-600 dark:text-orange-400">
-                            {g}
-                          </li>
-                        ))}
-                      </ul>
+                <ExplanationList title="Why it matches" items={explanation.why} />
+                <ExplanationList title="Gaps" items={explanation.gaps} tone="text-orange-600 dark:text-orange-400" />
+                <ExplanationList title="Excluded because" items={explanation.exclusions} tone="text-destructive" />
+                <Separator />
+                <div className="space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">Score breakdown</p>
+                  {Object.entries(components).map(([key, c]) => (
+                    <div key={key} className="flex justify-between text-sm">
+                      <span>{humanize(key)}</span>
+                      <span className="tabular-nums">
+                        {c.score}
+                        <span className="text-xs text-muted-foreground"> × {c.weight}%</span>
+                      </span>
                     </div>
-                  </>
-                )}
+                  ))}
+                </div>
+                <Separator />
+                <MatchFeedback jobId={job.id} />
               </CardContent>
             </Card>
           )}
 
-          {/* Hiring Confidence */}
-          {job.hiring_confidence != null && (
+          {/* Hiring confidence */}
+          {(
             <Card>
               <CardHeader>
-                <CardTitle className="text-sm">Hiring Confidence</CardTitle>
+                <CardTitle className="text-sm">Hiring confidence</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="flex items-center gap-2">
@@ -323,34 +312,29 @@ function JobDetailContent() {
           )}
 
           {/* Company */}
-          {job.company && (
+          {company && (
             <Card>
               <CardHeader>
                 <CardTitle className="text-sm">Company</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
-                <p className="font-medium">{job.company.name}</p>
-                {job.company.industry && (
+                <p className="font-medium">{company.name}</p>
+                                {company.size_range && (
                   <p className="text-sm text-muted-foreground">
-                    {job.company.industry}
+                    {company.size_range} employees
                   </p>
                 )}
-                {job.company.size && (
-                  <p className="text-sm text-muted-foreground">
-                    {job.company.size} employees
-                  </p>
+                {company.description && (
+                  <p className="text-sm">{company.description}</p>
                 )}
-                {job.company.description && (
-                  <p className="text-sm">{job.company.description}</p>
-                )}
-                {job.company.domain && (
+                {company.domain && (
                   <a
-                    href={`https://${job.company.domain}`}
+                    href={`https://${company.domain}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-sm text-primary hover:underline"
                   >
-                    {job.company.domain}
+                    {company.domain}
                   </a>
                 )}
               </CardContent>
@@ -387,7 +371,7 @@ function JobDetailContent() {
           </Card>
 
           {/* Sources */}
-          {job.sources && job.sources.length > 0 && (
+          {job.sources.length > 0 && (
             <Card>
               <CardHeader>
                 <CardTitle className="text-sm">Sources</CardTitle>
@@ -403,9 +387,9 @@ function JobDetailContent() {
                         <Badge variant="outline" className="text-xs">
                           {s.source}
                         </Badge>
-                        {s.url && (
+                        {s.source_url && (
                           <a
-                            href={s.url}
+                            href={s.source_url}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-primary hover:underline truncate max-w-[150px]"

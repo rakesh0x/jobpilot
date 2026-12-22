@@ -392,13 +392,57 @@ _ROLE_STOPWORDS = {
     "it",
 }
 
-_ROLE_CANONICAL_GROUPS = {
-    "ai": {"ai", "ml", "data"},
-    "frontend": {"frontend", "web"},
-    "backend": {"backend", "web"},
-    "infra": {"infra", "backend"},
-    "design": {"design", "product"},
+# Neighbouring specialisations, scored below an exact match. Deliberately explicit and
+# non-transitive: "web" is near "backend", but that must not make "design" near "backend".
+_RELATED_DOMAINS: dict[frozenset[str], int] = {
+    frozenset(pair): score
+    for *pair, score in (
+        ("backend", "fullstack", 80),
+        ("frontend", "fullstack", 80),
+        ("web", "fullstack", 80),
+        ("web", "frontend", 80),
+        ("web", "backend", 70),
+        ("backend", "infra", 60),
+        ("ai", "data", 70),
+        ("mobile", "frontend", 55),
+        ("design", "frontend", 45),
+        ("design", "product", 45),
+        ("security", "infra", 55),
+    )
 }
+
+_KNOWN_DOMAINS = set(_ROLE_PHRASE_MAP.values())
+
+# What the person does, independent of the domain ("web" design manager vs web engineer).
+_ROLE_FUNCTIONS = {
+    "engineering": {
+        "engineer", "engineers", "engineering", "developer", "developers", "programmer",
+        "architect", "sde", "swe", "devops", "sre", "scientist", "researcher",
+    },
+    "analysis": {"analyst", "analytics"},
+    "design": {"designer", "design", "ux", "ui"},
+    "management": {"manager", "director", "head", "vp", "president", "chief"},
+    "sales": {"sales", "account", "marketing", "growth", "partnerships", "recruiter", "talent"},
+    "support": {"support", "success", "operations", "coordinator", "administrator"},
+}
+_PRODUCT_MANAGEMENT_RE = re.compile(r"\bproduct (?:manager|management|owner|lead)\b")
+
+
+def role_function(role: str) -> str | None:
+    """Function named by the title itself; team qualifiers ("..., Growth") only as a fallback."""
+    text = (role or "").lower()
+    head = re.split(r"[,(|:]|\s[-–—]\s", text, maxsplit=1)[0]
+    for part in (head, text):
+        if _PRODUCT_MANAGEMENT_RE.search(part):
+            return "product_management"
+        words = re.findall(r"[a-z]+", part)
+        if _ROLE_FUNCTIONS["management"] & set(words):
+            return "management"
+        for word in reversed(words):  # "Sales Engineer" is an engineer
+            for function, names in _ROLE_FUNCTIONS.items():
+                if word in names:
+                    return function
+    return None
 
 
 def role_tokens(role: str) -> set[str]:
@@ -417,40 +461,51 @@ def role_tokens(role: str) -> set[str]:
     return tokens
 
 
-def _expand_role_groups(tokens: set[str]) -> set[str]:
-    expanded = set(tokens)
-    for group, members in _ROLE_CANONICAL_GROUPS.items():
-        if tokens & members:
-            expanded.add(group)
-    return expanded
+def _domain_similarity(job_tokens: set[str], target_tokens: set[str]) -> int:
+    shared = job_tokens & target_tokens
+    if shared:
+        # Extra words in the job title are usually a team name, so judge by target coverage.
+        return int(70 + 30 * len(shared) / len(target_tokens))
+    return max(
+        (_RELATED_DOMAINS.get(frozenset((j, t)), 0) for j in job_tokens for t in target_tokens),
+        default=0,
+    )
 
 
 def role_similarity(job_title: str, target_roles: list[str] | None) -> int:
-    """0-100 similarity of a job title against the candidate's target roles."""
+    """0-100 similarity of a job title against the candidate's target roles.
+
+    Domain (backend, ai, design...) sets the score; a different function (engineer vs
+    manager vs designer) caps it, so a shared domain word alone never looks like a match.
+    """
     if not target_roles:
         return 50
-    job_tokens = role_tokens(job_title)
-    if not job_tokens:
-        return 50
+    job_norm = normalize_location(job_title)
+    job_tokens = role_tokens(job_title) - {"sde"}
+    job_function = role_function(job_title)
     best = 0
     for role in target_roles:
-        target_tokens = role_tokens(role)
-        if not target_tokens:
-            continue
-        a = _expand_role_groups(job_tokens)
-        b = _expand_role_groups(target_tokens)
-        inter = a & b
-        if inter:
-            score = int(60 + 40 * (len(inter) / max(len(a), len(b))))
-            best = max(best, min(score, 100))
-        elif normalize_location(job_title) == normalize_location(role):
-            best = max(best, 95)
+        target_tokens = role_tokens(role) - {"sde"}
+        target_function = role_function(role)
+        if job_norm and job_norm == normalize_location(role):
+            return 100
+        same_function = job_function is not None and job_function == target_function
+        if job_tokens and target_tokens:
+            score = _domain_similarity(job_tokens, target_tokens)
+            # e.g. "Software Engineer, Payments" for a backend engineer: right function,
+            # and the title names a team rather than a conflicting specialisation.
+            if not score and same_function and not (job_tokens & _KNOWN_DOMAINS):
+                score = 55
+        elif same_function:
+            # One side is generic ("Software Engineer"): plausible, not specific.
+            score = 90 if not job_tokens and not target_tokens else 65
+        elif job_function is None or target_function is None:
+            score = 50 if not job_tokens else 0
         else:
-            from rapidfuzz import fuzz
-
-            ratio = fuzz.token_set_ratio(job_title.lower(), role.lower())
-            if ratio >= 70:
-                best = max(best, int(ratio * 0.75))
+            score = 0
+        if job_function and target_function and job_function != target_function:
+            score = min(score, 35)
+        best = max(best, score)
     return best
 
 

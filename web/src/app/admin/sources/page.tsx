@@ -6,11 +6,12 @@ import type {
   AdminSource,
   AdminSyncRun,
   AdminWorkerRun,
-  AdminTask,
-  Budget,
-  Alert as AlertType,
+  AdminTasks,
+  AdminBudgets,
+  AdminAlerts,
 } from "@/lib/types";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { humanize, timeAgo } from "@/lib/format";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -29,16 +30,6 @@ import {
   Pause,
   ExternalLink,
 } from "lucide-react";
-
-function timeAgo(date: string | null) {
-  if (!date) return "never";
-  const diff = Date.now() - new Date(date).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h ago`;
-  return `${Math.floor(hrs / 24)}d ago`;
-}
 
 function SourcesTab() {
   const qc = useQueryClient();
@@ -73,7 +64,6 @@ function SourcesTab() {
         <thead>
           <tr className="border-b text-left">
             <th className="p-2">Source</th>
-            <th className="p-2">Tier</th>
             <th className="p-2">Enabled</th>
             <th className="p-2">Status</th>
             <th className="p-2">Last Attempt</th>
@@ -85,10 +75,7 @@ function SourcesTab() {
         <tbody>
           {(sources ?? []).map((s) => (
             <tr key={s.key} className="border-b">
-              <td className="p-2 font-medium">{s.key}</td>
-              <td className="p-2">
-                <Badge variant="outline">T{s.tier}</Badge>
-              </td>
+              <td className="p-2 font-medium">{s.display_name || s.key}</td>
               <td className="p-2">
                 <Switch
                   checked={s.enabled}
@@ -98,11 +85,13 @@ function SourcesTab() {
                 />
               </td>
               <td className="p-2">
-                {s.paused ? (
+                {s.paused_reason ? (
                   <Badge variant="destructive" className="gap-1">
                     <Pause className="h-3 w-3" />
                     Paused
                   </Badge>
+                ) : s.missing_keys.length > 0 ? (
+                  <Badge variant="outline">Needs {s.missing_keys.join(", ")}</Badge>
                 ) : s.enabled ? (
                   <Badge variant="default" className="gap-1">
                     <CheckCircle className="h-3 w-3" />
@@ -113,7 +102,7 @@ function SourcesTab() {
                 )}
               </td>
               <td className="p-2 text-muted-foreground">
-                {timeAgo(s.last_attempt_at)}
+                {timeAgo(s.last_attempt_at, "never")}
               </td>
               <td className="p-2">{s.last_count ?? "—"}</td>
               <td className="p-2">
@@ -203,22 +192,22 @@ function RunsTab() {
                   <td className="p-2">
                     <Badge
                       variant={
-                        r.status === "completed" ? "default" : "destructive"
+                        r.status === "failed" ? "destructive" : "default"
                       }
                     >
                       {r.status}
                     </Badge>
                   </td>
                   <td className="p-2">{r.trigger}</td>
-                  <td className="p-2">{r.tasks_completed}</td>
+                  <td className="p-2">{r.tasks_succeeded}</td>
                   <td className="p-2">{r.tasks_failed}</td>
                   <td className="p-2 text-muted-foreground">
                     {timeAgo(r.started_at)}
                   </td>
                   <td className="p-2">
-                    {r.github_run_url && (
+                    {r.gh_run_url && (
                       <a
-                        href={r.github_run_url}
+                        href={r.gh_run_url}
                         target="_blank"
                         rel="noopener noreferrer"
                       >
@@ -242,21 +231,21 @@ function RunsTab() {
                 <th className="p-2">Source</th>
                 <th className="p-2">Status</th>
                 <th className="p-2">Fetched</th>
-                <th className="p-2">Upserted</th>
-                <th className="p-2">Errors</th>
+                <th className="p-2">New / updated</th>
+                <th className="p-2">Error</th>
                 <th className="p-2">Started</th>
               </tr>
             </thead>
             <tbody>
               {(syncRuns ?? []).map((r) => (
                 <tr key={r.id} className="border-b">
-                  <td className="p-2 font-medium">{r.source}</td>
+                  <td className="p-2 font-medium">{r.source_key}</td>
                   <td className="p-2">
                     <Badge
                       variant={
                         r.status === "succeeded"
                           ? "default"
-                          : r.status === "partial"
+                          : r.status === "partial" || r.status === "running"
                             ? "secondary"
                             : "destructive"
                       }
@@ -265,8 +254,8 @@ function RunsTab() {
                     </Badge>
                   </td>
                   <td className="p-2">{r.fetched}</td>
-                  <td className="p-2">{r.upserted}</td>
-                  <td className="p-2">{r.errors}</td>
+                  <td className="p-2">{r.inserted} / {r.updated}</td>
+                  <td className="p-2 max-w-xs truncate text-xs text-muted-foreground" title={r.error ?? ""}>{r.error ?? "—"}</td>
                   <td className="p-2 text-muted-foreground">
                     {timeAgo(r.started_at)}
                   </td>
@@ -284,7 +273,7 @@ function TasksTab() {
   const qc = useQueryClient();
   const { data: tasks, isLoading } = useQuery({
     queryKey: ["admin", "tasks"],
-    queryFn: () => api.get<AdminTask[]>("/admin/tasks", { status: "dead" }),
+    queryFn: () => api.get<AdminTasks>("/admin/tasks", { status: "dead" }).then((r) => r.tasks),
   });
 
   const requeue = useMutation({
@@ -329,7 +318,7 @@ function TasksTab() {
                 {t.attempts}/{t.max_attempts}
               </td>
               <td className="p-2 text-xs text-muted-foreground max-w-xs truncate">
-                {t.error}
+                {t.last_error}
               </td>
               <td className="p-2 text-muted-foreground">
                 {timeAgo(t.created_at)}
@@ -355,7 +344,7 @@ function TasksTab() {
 function BudgetsTab() {
   const { data: budgets, isLoading } = useQuery({
     queryKey: ["admin", "budgets"],
-    queryFn: () => api.get<Budget[]>("/admin/budgets"),
+    queryFn: () => api.get<AdminBudgets>("/admin/budgets").then((r) => r.budgets),
   });
 
   if (isLoading) return <Skeleton className="h-64" />;
@@ -363,17 +352,26 @@ function BudgetsTab() {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       {(budgets ?? []).map((b) => {
-        const pct = b.limit > 0 ? Math.min(100, (b.used / b.limit) * 100) : 0;
+        const rows = [
+          { label: "Calls today", used: b.today_calls, limit: b.limits.daily_calls },
+          { label: "Units today", used: b.today_units, limit: b.limits.daily_units },
+          { label: "Calls this month", used: b.month_calls, limit: b.limits.monthly_calls },
+        ].filter((r) => r.limit != null);
         return (
-          <Card key={b.key}>
-            <CardContent className="p-4 space-y-2">
-              <div className="flex justify-between text-sm">
-                <span className="font-medium">{b.key}</span>
-                <span className="text-muted-foreground">
-                  {b.used} / {b.limit} ({b.period})
-                </span>
+          <Card key={b.provider}>
+            <CardContent className="p-4 space-y-3">
+              <div className="flex justify-between text-sm font-medium">
+                {humanize(b.provider)}
+                {b.exhausted && <Badge variant="destructive">Used up</Badge>}
               </div>
-              <Progress value={pct} />
+              {rows.map((r) => (
+                <div key={r.label} className="space-y-1">
+                  <p className="text-xs text-muted-foreground">
+                    {r.label}: {r.used.toLocaleString()} of {r.limit.toLocaleString()}
+                  </p>
+                  <Progress value={r.limit > 0 ? Math.min(100, (r.used / r.limit) * 100) : 0} />
+                </div>
+              ))}
             </CardContent>
           </Card>
         );
@@ -385,7 +383,7 @@ function BudgetsTab() {
 function AlertsTab() {
   const { data: alerts, isLoading } = useQuery({
     queryKey: ["admin", "alerts"],
-    queryFn: () => api.get<AlertType[]>("/admin/alerts"),
+    queryFn: () => api.get<AdminAlerts>("/admin/alerts").then((r) => r.alerts),
   });
 
   if (isLoading) return <Skeleton className="h-64" />;
@@ -413,9 +411,6 @@ function AlertsTab() {
           )}
           <AlertDescription>
             <strong>{a.message}</strong>
-            {a.detail && (
-              <span className="block text-xs mt-1">{a.detail}</span>
-            )}
           </AlertDescription>
         </Alert>
       ))}
