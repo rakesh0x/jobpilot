@@ -7,28 +7,16 @@ import type { Profile, Resume } from "@/lib/types";
 import { addSkill, confirmItems, itemViews, LIST_SECTIONS, removeItem } from "@/lib/profile-items";
 import { JobPreferences } from "@/components/job-preferences";
 import { humanize } from "@/lib/format";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader, Section } from "@/components/section";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import {
-  Upload,
-  X,
-  Plus,
-  Globe,
-  Check,
-} from "lucide-react";
+import { Upload, X, Plus, Globe, Check } from "lucide-react";
 
 function GithubIcon({ className }: { className?: string }) {
   return (
@@ -146,16 +134,19 @@ export default function ProfilePage() {
   };
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-3xl">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Profile</h1>
-        <Button onClick={() => saveProfile.mutate(current)} disabled={!draft || saveProfile.isPending}>
+    <div className="mx-auto max-w-5xl px-4 pb-10 md:px-8">
+      <PageHeader title="Profile">
+        <Button
+          variant={draft ? "signal" : "outline"}
+          onClick={() => saveProfile.mutate(current)}
+          disabled={!draft || saveProfile.isPending}
+        >
           {draft ? "Save changes" : "Saved"}
         </Button>
-      </div>
+      </PageHeader>
 
       {hasUnconfirmed && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between my-4 gap-3 rounded-lg bg-signal/15 px-4 py-3 text-sm">
           <span>Imported items count towards matching only after you confirm them.</span>
           <Button variant="outline" size="sm" onClick={() => setDraft(confirmItems(current))}>
             Confirm all
@@ -164,11 +155,8 @@ export default function ProfilePage() {
       )}
 
       {/* Import actions */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Import</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-wrap gap-2">
+      <Section title="Import" description="Fill your profile from something you already have.">
+        <div className="flex flex-wrap gap-2">
           <input
             ref={fileRef}
             type="file"
@@ -186,15 +174,12 @@ export default function ProfilePage() {
             disabled={uploadResume.isPending}
           >
             <Upload className="h-4 w-4 mr-1" />
-            Upload Resume
+            Upload resume
           </Button>
-          <Dialog
-            open={importType === "linkedin-text"}
-            onOpenChange={(o) => setImportType(o ? "linkedin-text" : null)}
-          >
+          <Dialog open={importType === "linkedin-text"} onOpenChange={(o) => setImportType(o ? "linkedin-text" : null)}>
             <DialogTrigger render={<Button variant="outline" size="sm" />}>
               <LinkedinIcon className="h-4 w-4 mr-1" />
-              LinkedIn Text
+              LinkedIn text
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
@@ -219,10 +204,7 @@ export default function ProfilePage() {
               </Button>
             </DialogContent>
           </Dialog>
-          <Dialog
-            open={importType === "github"}
-            onOpenChange={(o) => setImportType(o ? "github" : null)}
-          >
+          <Dialog open={importType === "github"} onOpenChange={(o) => setImportType(o ? "github" : null)}>
             <DialogTrigger render={<Button variant="outline" size="sm" />}>
               <GithubIcon className="h-4 w-4 mr-1" />
               GitHub
@@ -249,10 +231,7 @@ export default function ProfilePage() {
               </Button>
             </DialogContent>
           </Dialog>
-          <Dialog
-            open={importType === "portfolio"}
-            onOpenChange={(o) => setImportType(o ? "portfolio" : null)}
-          >
+          <Dialog open={importType === "portfolio"} onOpenChange={(o) => setImportType(o ? "portfolio" : null)}>
             <DialogTrigger render={<Button variant="outline" size="sm" />}>
               <Globe className="h-4 w-4 mr-1" />
               Portfolio
@@ -279,15 +258,12 @@ export default function ProfilePage() {
               </Button>
             </DialogContent>
           </Dialog>
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       {/* Basic fields */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Basic Info</CardTitle>
-        </CardHeader>
-        <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <Section title="Contact details" description="Used on the documents you create.">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {textFields.map(({ key, label }) => (
             <div key={key} className="space-y-1">
               <Label htmlFor={key}>{label}</Label>
@@ -298,27 +274,25 @@ export default function ProfilePage() {
               />
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">What you&apos;re looking for</CardTitle>
-        </CardHeader>
-        <CardContent>
+      <Section title="What you're looking for" description="These decide which jobs you see and how they rank.">
+        <div className="">
           <JobPreferences profile={current} onChange={setDraft} />
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       {/* Skills */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Skills</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <Section title="Skills" description="Compared with each job's requirements.">
+        <div className="space-y-3">
           <div className="flex flex-wrap gap-2">
             {skills.map((s) => (
-              <Badge key={s.id} variant={s.confirmed ? "default" : "outline"} className="gap-1">
+              <Badge
+                key={s.id}
+                variant={s.confirmed ? "secondary" : "outline"}
+                className="h-7 gap-1.5 px-2.5 text-[0.8125rem]"
+              >
                 {s.label}
                 {!s.confirmed && (
                   <button aria-label={`Confirm ${s.label}`} onClick={() => setDraft(confirmItems(current, s.id))}>
@@ -344,20 +318,17 @@ export default function ProfilePage() {
               <Plus className="h-4 w-4" />
             </Button>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       {LIST_SECTIONS.map(({ key, label }) => {
         const items = itemViews(current, key);
         if (!items.length) return null;
         return (
-          <Card key={key}>
-            <CardHeader>
-              <CardTitle className="text-base">{label}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
+          <Section title={label} key={key}>
+            <div className="space-y-3">
               {items.map((item) => (
-                <div key={item.id} className="flex items-start justify-between gap-2 rounded border p-2">
+                <div key={item.id} className="flex items-start justify-between gap-2 border-b pb-3 last:border-0">
                   <div className="min-w-0">
                     <p className="text-sm font-medium">{item.label}</p>
                     {item.detail && <p className="text-xs text-muted-foreground">{item.detail}</p>}
@@ -383,8 +354,8 @@ export default function ProfilePage() {
                   </div>
                 </div>
               ))}
-            </CardContent>
-          </Card>
+            </div>
+          </Section>
         );
       })}
     </div>

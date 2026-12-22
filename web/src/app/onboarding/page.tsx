@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { Logo } from "@/components/logo";
 import { api, errorMessage } from "@/lib/api";
 import { addSkill, confirmItems, itemViews, LIST_SECTIONS, removeItem, type ItemView } from "@/lib/profile-items";
 import { humanize } from "@/lib/format";
@@ -15,15 +17,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
-import { Upload, X, Loader2, ChevronRight, ChevronLeft, Rocket } from "lucide-react";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { Upload, X, Loader2, ChevronRight, ChevronLeft, Search } from "lucide-react";
 
-const STEPS = ["Upload & Links", "Review Profile", "Preferences"] as const;
+const STEPS = ["Your resume", "Review", "What you want"] as const;
 
 export default function OnboardingPage() {
   const router = useRouter();
@@ -118,49 +115,35 @@ export default function OnboardingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="max-w-2xl mx-auto px-4 py-8">
-        {/* Progress */}
-        <div className="flex items-center gap-2 mb-8">
-          {STEPS.map((label, i) => (
-            <div key={label} className="flex items-center gap-2 flex-1">
-              <div
-                className={`flex items-center justify-center w-8 h-8 rounded-full text-sm font-medium shrink-0 ${
-                  i <= step
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
-                }`}
-              >
-                {i + 1}
-              </div>
-              <span
-                className={`text-sm truncate hidden sm:inline ${
-                  i <= step ? "text-foreground" : "text-muted-foreground"
-                }`}
-              >
-                {label}
-              </span>
-              {i < STEPS.length - 1 && (
-                <div
-                  className={`flex-1 h-0.5 ${
-                    i < step ? "bg-primary" : "bg-muted"
-                  }`}
-                />
-              )}
-            </div>
-          ))}
+    <div className="min-h-dvh">
+      <header className="bg-sidebar text-sidebar-accent-foreground">
+        <div className="mx-auto flex h-16 max-w-2xl items-center justify-between px-4">
+          <Logo />
+          <Link href="/app" className="text-sm text-sidebar-foreground hover:text-sidebar-accent-foreground">
+            Skip for now
+          </Link>
         </div>
+      </header>
+      <div className="mx-auto max-w-2xl px-4 py-8">
+        <ol className="mb-8 grid grid-cols-3 gap-2">
+          {STEPS.map((label, i) => (
+            <li key={label} aria-current={i === step ? "step" : undefined}>
+              <div className={`h-1 rounded-full ${i <= step ? "bg-signal" : "bg-foreground/12"}`} />
+              <p className={`mt-2 text-sm ${i === step ? "font-semibold" : "text-muted-foreground"}`}>{label}</p>
+            </li>
+          ))}
+        </ol>
 
         {/* Step 1 */}
         {step === 0 && (
           <Card>
             <CardHeader>
-              <CardTitle>Upload your resume</CardTitle>
+              <CardTitle className="text-2xl font-bold [font-stretch:112%]">Start with your resume</CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
               {/* File upload */}
               <div
-                className="border-2 border-dashed rounded-lg p-8 text-center cursor-pointer hover:border-primary transition-colors"
+                className="rounded-lg border-2 border-dashed border-input bg-background p-10 text-center cursor-pointer hover:border-signal transition-colors"
                 role="button"
                 tabIndex={0}
                 aria-label="Upload resume"
@@ -187,33 +170,25 @@ export default function OnboardingPage() {
                 {busy === "upload" ? (
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                    <p className="text-sm text-muted-foreground">
-                      Reading your resume…
-                    </p>
+                    <p className="text-sm text-muted-foreground">Reading your resume…</p>
                   </div>
                 ) : resume ? (
                   <div className="flex flex-col items-center gap-2">
                     <Badge variant="secondary">{resume.filename}</Badge>
-                    <p className="text-xs text-muted-foreground">
-                      Click to upload a different file
-                    </p>
+                    <p className="text-xs text-muted-foreground">Click to upload a different file</p>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center gap-2">
                     <Upload className="h-8 w-8 text-muted-foreground" />
-                    <p className="text-sm text-muted-foreground">
-                      Drop your resume here or click to browse
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      PDF or DOCX, up to 5 MB
-                    </p>
+                    <p className="text-sm text-muted-foreground">Drop your resume here or click to browse</p>
+                    <p className="text-xs text-muted-foreground">PDF or DOCX, up to 5 MB</p>
                   </div>
                 )}
               </div>
 
               {/* Links */}
               <div className="space-y-3">
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="linkedin">LinkedIn URL</Label>
                   <Input
                     id="linkedin"
@@ -222,7 +197,7 @@ export default function OnboardingPage() {
                     onChange={(e) => setLinkedinUrl(e.target.value)}
                   />
                 </div>
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="github">GitHub URL</Label>
                   <Input
                     id="github"
@@ -231,7 +206,7 @@ export default function OnboardingPage() {
                     onChange={(e) => setGithubUrl(e.target.value)}
                   />
                 </div>
-                <div>
+                <div className="space-y-1.5">
                   <Label htmlFor="portfolio">Portfolio URL</Label>
                   <Input
                     id="portfolio"
@@ -245,9 +220,7 @@ export default function OnboardingPage() {
               {/* LinkedIn text import */}
               <Accordion>
                 <AccordionItem value="linkedin-import">
-                  <AccordionTrigger className="text-sm">
-                    Import LinkedIn data (paste text)
-                  </AccordionTrigger>
+                  <AccordionTrigger className="text-sm">Import LinkedIn data (paste text)</AccordionTrigger>
                   <AccordionContent className="space-y-2">
                     <Textarea
                       placeholder="Paste your LinkedIn profile text here..."
@@ -260,9 +233,7 @@ export default function OnboardingPage() {
                       onClick={importLinkedin}
                       disabled={linkedinText.trim().length < 20 || busy !== null}
                     >
-                      {busy === "linkedin" && (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      )}
+                      {busy === "linkedin" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                       Import
                     </Button>
                   </AccordionContent>
@@ -270,13 +241,8 @@ export default function OnboardingPage() {
               </Accordion>
 
               <div className="flex justify-end">
-                <Button
-                  onClick={goToReview}
-                  disabled={busy !== null}
-                >
-                  {busy === "next" && (
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  )}
+                <Button onClick={goToReview} disabled={busy !== null}>
+                  {busy === "next" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {resume ? "Next" : "Continue without a resume"}
                   <ChevronRight className="ml-1 h-4 w-4" />
                 </Button>
@@ -289,7 +255,7 @@ export default function OnboardingPage() {
         {step === 1 && profile && (
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
-              <CardTitle>Review your profile</CardTitle>
+              <CardTitle className="text-2xl font-bold [font-stretch:112%]">Check what we found</CardTitle>
               <Button size="sm" variant="outline" onClick={() => setProfile(confirmItems(profile))}>
                 Confirm all
               </Button>
@@ -323,8 +289,8 @@ export default function OnboardingPage() {
                   {itemViews(profile, "skills").map((s) => (
                     <Badge
                       key={s.id}
-                      variant={s.confirmed ? "default" : "outline"}
-                      className="gap-1 cursor-default"
+                      variant={s.confirmed ? "secondary" : "outline"}
+                      className="h-7 gap-1.5 px-2.5 text-[0.8125rem]"
                     >
                       {s.label}
                       {!s.confirmed && (
@@ -391,7 +357,7 @@ export default function OnboardingPage() {
         {step === 2 && profile && (
           <Card>
             <CardHeader>
-              <CardTitle>Set your preferences</CardTitle>
+              <CardTitle className="text-2xl font-bold [font-stretch:112%]">What are you looking for?</CardTitle>
             </CardHeader>
             <CardContent className="space-y-6">
               <JobPreferences profile={profile} onChange={setProfile} />
@@ -401,11 +367,11 @@ export default function OnboardingPage() {
                   <ChevronLeft className="mr-1 h-4 w-4" />
                   Back
                 </Button>
-                <Button onClick={finish} disabled={busy !== null || !profile.target_roles.length}>
+                <Button variant="signal" onClick={finish} disabled={busy !== null || !profile.target_roles.length}>
                   {busy === "finish" ? (
                     <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                   ) : (
-                    <Rocket className="mr-2 h-4 w-4" />
+                    <Search className="mr-2 h-4 w-4" />
                   )}
                   Find jobs
                 </Button>
@@ -435,15 +401,10 @@ function ItemSection({
       <Label className="mb-2 block">{title}</Label>
       <div className="space-y-2">
         {items.map((item) => (
-          <div
-            key={item.id}
-            className="flex items-start justify-between gap-2 p-2 rounded border text-sm"
-          >
+          <div key={item.id} className="flex items-start justify-between gap-2 border-b py-2.5 text-sm last:border-0">
             <div className="min-w-0">
               <p className="font-medium">{item.label}</p>
-              {item.detail && (
-                <p className="text-muted-foreground text-xs">{item.detail}</p>
-              )}
+              {item.detail && <p className="text-muted-foreground text-xs">{item.detail}</p>}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {item.source && (
@@ -452,12 +413,7 @@ function ItemSection({
                 </Badge>
               )}
               {!item.confirmed && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 text-xs"
-                  onClick={() => onConfirm(item.id)}
-                >
+                <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => onConfirm(item.id)}>
                   Confirm
                 </Button>
               )}

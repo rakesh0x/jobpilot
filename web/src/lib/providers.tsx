@@ -31,12 +31,8 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (!getToken()) {
-      setLoading(false);
-      return;
-    }
-    api
-      .get<User>("/auth/me")
+    const me = getToken() ? api.get<User>("/auth/me") : Promise.resolve(null);
+    me
       .then(setUser)
       .catch((err) => {
         // Only a rejected token ends the session; an unreachable server must not.
@@ -57,11 +53,7 @@ function AuthProvider({ children }: { children: React.ReactNode }) {
     queryClient.clear(); // never show one account's data to the next
   }, [queryClient]);
 
-  return (
-    <AuthContext.Provider value={{ user, loading, login, logout }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={{ user, loading, login, logout }}>{children}</AuthContext.Provider>;
 }
 
 // The free API host sleeps when idle and takes up to a minute to wake. Say so without
@@ -95,7 +87,10 @@ function WarmupNotice() {
 
   if (!waking) return null;
   return (
-    <div role="status" className="fixed inset-x-0 top-0 z-50 bg-primary px-4 py-2 text-center text-sm text-primary-foreground">
+    <div
+      role="status"
+      className="fixed inset-x-0 top-0 z-50 bg-primary px-4 py-2 text-center text-sm text-primary-foreground"
+    >
       Waking up the server… this can take up to a minute.
     </div>
   );

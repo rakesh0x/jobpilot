@@ -16,7 +16,6 @@ import { humanize, timeAgo } from "@/lib/format";
 import { SimpleSelect } from "@/components/simple-select";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -31,14 +30,7 @@ import {
 } from "@/components/ui/dialog";
 import Link from "next/link";
 import { toast } from "sonner";
-import {
-  ExternalLink,
-  Download,
-  Sparkles,
-  Loader2,
-  FileText,
-  Clock,
-} from "lucide-react";
+import { ExternalLink, Download, Sparkles, Loader2, ArrowLeft } from "lucide-react";
 
 function ApplicationContent() {
   const params = useSearchParams();
@@ -116,9 +108,7 @@ function ApplicationContent() {
       const res = await api.stream(`/applications/${appId}/materials/generate`);
       if (!res.ok) {
         const err = await res.json().catch(() => null);
-        toast.error(
-          detailMessage(err, `Error ${res.status}`),
-        );
+        toast.error(detailMessage(err, `Error ${res.status}`));
         setGenerating(false);
         return;
       }
@@ -173,7 +163,7 @@ function ApplicationContent() {
 
   if (isLoading || (!appId && jobId)) {
     return (
-      <div className="p-4 md:p-6 space-y-4">
+      <div className="mx-auto max-w-6xl space-y-4 px-4 py-8 md:px-8">
         <Skeleton className="h-8 w-64" />
         <Skeleton className="h-48" />
       </div>
@@ -186,84 +176,51 @@ function ApplicationContent() {
   const matContent = (kind: string) => editedMaterials[kind] ?? savedContent(kind);
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-4xl">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold">{app.job ? <Link href={`/app/job?id=${app.job_id}`} className="hover:underline">{app.job.title}</Link> : "Job no longer available"}</h1>
-        <p className="text-muted-foreground">{app.job?.company?.name}</p>
-      </div>
-
-      {/* Status + Actions */}
-      <div className="flex flex-wrap items-center gap-3">
-        <SimpleSelect
-          label="Status"
-          className="w-40"
-          value={app.status}
-          onChange={(status) => update.mutate({ status: status as ApplicationUpdate["status"] })}
-          options={APPLICATION_STATUSES.map((s) => ({ value: s as string, label: humanize(s) }))}
-        />
-
+    <div className="mx-auto max-w-6xl px-4 py-6 md:px-8">
+      <Link
+        href="/app/applications"
+        className="mb-5 inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft className="size-4" />
+        All applications
+      </Link>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-3xl font-bold">
+            {app.job ? (
+              <Link href={`/app/job?id=${app.job_id}`} className="hover:underline">
+                {app.job.title}
+              </Link>
+            ) : (
+              "Job no longer available"
+            )}
+          </h1>
+          <p className="mt-1 text-muted-foreground">
+            {[app.job?.company?.name, app.job?.location].filter(Boolean).join(", ")}
+          </p>
+        </div>
         {app.job?.apply_url && (
-          <Button variant="outline" onClick={handleApplyClick}>
-            <ExternalLink className="h-4 w-4 mr-1" />
-            Apply
+          <Button variant="signal" size="lg" onClick={handleApplyClick}>
+            Apply on company site
+            <ExternalLink />
           </Button>
         )}
-        <div className="flex items-center gap-2">
-          <Label htmlFor="follow-up">Follow up on</Label>
-          <Input
-            id="follow-up"
-            type="date"
-            className="w-40"
-            value={app.next_follow_up_at?.slice(0, 10) ?? ""}
-            onChange={(e) =>
-              update.mutate({ next_follow_up_at: e.target.value ? `${e.target.value}T12:00:00Z` : null })
-            }
-          />
-        </div>
-      </div>
+      </header>
 
-      {/* Notes */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Notes</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Textarea
-            defaultValue={app.notes ?? ""}
-            placeholder="Add notes..."
-            onBlur={(e) => {
-              if (e.target.value !== (app.notes ?? "")) {
-                update.mutate({ notes: e.target.value });
-              }
-            }}
-          />
-        </CardContent>
-      </Card>
-
-      {/* Materials */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <FileText className="h-4 w-4" />
-            Materials
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Button
-            onClick={handleGenerate}
-            disabled={generating}
-          >
-            {generating ? (
-              <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-            ) : (
-              <Sparkles className="h-4 w-4 mr-1" />
-            )}
-            {generating ? "Generating…" : "Generate with AI"}
-          </Button>
+      <div className="mt-8 grid gap-10 lg:grid-cols-[1fr_18rem]">
+        <section className="min-w-0 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">Documents</h2>
+            <Button variant="outline" onClick={handleGenerate} disabled={generating}>
+              {generating ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />}
+              {generating ? "Generating…" : "Generate with AI"}
+            </Button>
+          </div>
 
           {generating && streamText && (
-            <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">{streamText}</pre>
+            <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs">
+              {streamText}
+            </pre>
           )}
           {flagged.length > 0 && (
             <div className="rounded-md border border-orange-500/50 p-3 text-sm">
@@ -295,7 +252,7 @@ function ApplicationContent() {
                     }))
                   }
                   placeholder="Generate a draft, or write your own here."
-                  className="min-h-[300px] font-mono text-sm"
+                  className="min-h-[26rem] p-4 text-[0.9375rem] leading-relaxed"
                 />
                 <div className="flex gap-2">
                   <Button
@@ -334,47 +291,76 @@ function ApplicationContent() {
               </TabsContent>
             ))}
           </Tabs>
-        </CardContent>
-      </Card>
+        </section>
 
-      {/* Event history */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Clock className="h-4 w-4" />
-            History
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {events && events.length > 0 ? (
-            <div className="space-y-3">
-              {events.map((evt) => (
-                <div
-                  key={evt.id}
-                  className="flex items-start gap-3 text-sm"
-                >
-                  <div className="w-2 h-2 mt-1.5 rounded-full bg-primary shrink-0" />
-                  <div>
-                    <span className="font-medium">{humanize(evt.kind)}</span>
-                    {(evt.to_status || evt.note) && (
-                      <span className="text-muted-foreground ml-2">
-                        {[evt.to_status && `${evt.from_status ? `${humanize(evt.from_status)} → ` : ""}${humanize(evt.to_status)}`, evt.note]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </span>
-                    )}
-                    <p className="text-xs text-muted-foreground">
-                      {timeAgo(evt.created_at)}
-                    </p>
+        <aside className="space-y-6">
+          <div className="space-y-2">
+            <Label>Status</Label>
+            <SimpleSelect
+              label="Status"
+              className="w-full"
+              value={app.status}
+              onChange={(status) => update.mutate({ status: status as ApplicationUpdate["status"] })}
+              options={APPLICATION_STATUSES.map((s) => ({ value: s as string, label: humanize(s) }))}
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="follow-up">Follow up on</Label>
+            <Input
+              id="follow-up"
+              type="date"
+              className="w-full"
+              value={app.next_follow_up_at?.slice(0, 10) ?? ""}
+              onChange={(e) =>
+                update.mutate({ next_follow_up_at: e.target.value ? `${e.target.value}T12:00:00Z` : null })
+              }
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="notes">Notes</Label>
+            <Textarea
+              id="notes"
+              className="min-h-28"
+              defaultValue={app.notes ?? ""}
+              placeholder="Add notes..."
+              onBlur={(e) => {
+                if (e.target.value !== (app.notes ?? "")) {
+                  update.mutate({ notes: e.target.value });
+                }
+              }}
+            />
+          </div>
+          <section>
+            <h2 className="mb-3 text-lg font-semibold">History</h2>
+            {events && events.length > 0 ? (
+              <div className="space-y-3">
+                {events.map((evt) => (
+                  <div key={evt.id} className="flex items-start gap-3 text-sm">
+                    <div className="w-2 h-2 mt-1.5 rounded-full bg-signal shrink-0" />
+                    <div>
+                      <span className="font-medium">{humanize(evt.kind)}</span>
+                      {(evt.to_status || evt.note) && (
+                        <span className="text-muted-foreground ml-2">
+                          {[
+                            evt.to_status &&
+                              `${evt.from_status ? `${humanize(evt.from_status)} → ` : ""}${humanize(evt.to_status)}`,
+                            evt.note,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      )}
+                      <p className="text-xs text-muted-foreground">{timeAgo(evt.created_at)}</p>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">No events yet</p>
-          )}
-        </CardContent>
-      </Card>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No events yet</p>
+            )}
+          </section>
+        </aside>
+      </div>
 
       {/* "Did you submit?" dialog */}
       <Dialog open={showApplyPrompt} onOpenChange={setShowApplyPrompt}>
@@ -382,8 +368,7 @@ function ApplicationContent() {
           <DialogHeader>
             <DialogTitle>Did you submit your application?</DialogTitle>
             <DialogDescription>
-              Mark this application as applied if you submitted it on the company&apos;s
-              site.
+              Mark this application as applied if you submitted it on the company&apos;s site.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

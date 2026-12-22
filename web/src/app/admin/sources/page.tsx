@@ -2,14 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, detailMessage } from "@/lib/api";
-import type {
-  AdminSource,
-  AdminSyncRun,
-  AdminWorkerRun,
-  AdminTasks,
-  AdminBudgets,
-  AdminAlerts,
-} from "@/lib/types";
+import type { AdminSource, AdminSyncRun, AdminWorkerRun, AdminTasks, AdminBudgets, AdminAlerts } from "@/lib/types";
 import { humanize, timeAgo } from "@/lib/format";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -20,16 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { toast } from "sonner";
-import {
-  Play,
-  TestTube,
-  RefreshCw,
-  AlertTriangle,
-  CheckCircle,
-  XCircle,
-  Pause,
-  ExternalLink,
-} from "lucide-react";
+import { Play, TestTube, RefreshCw, AlertTriangle, CheckCircle, XCircle, Pause, ExternalLink } from "lucide-react";
 
 function SourcesTab() {
   const qc = useQueryClient();
@@ -77,12 +61,7 @@ function SourcesTab() {
             <tr key={s.key} className="border-b">
               <td className="p-2 font-medium">{s.display_name || s.key}</td>
               <td className="p-2">
-                <Switch
-                  checked={s.enabled}
-                  onCheckedChange={(v) =>
-                    toggleSource.mutate({ key: s.key, enabled: v })
-                  }
-                />
+                <Switch checked={s.enabled} onCheckedChange={(v) => toggleSource.mutate({ key: s.key, enabled: v })} />
               </td>
               <td className="p-2">
                 {s.paused_reason ? (
@@ -101,33 +80,17 @@ function SourcesTab() {
                   <Badge variant="secondary">Disabled</Badge>
                 )}
               </td>
-              <td className="p-2 text-muted-foreground">
-                {timeAgo(s.last_attempt_at, "never")}
-              </td>
+              <td className="p-2 text-muted-foreground">{timeAgo(s.last_attempt_at, "never")}</td>
               <td className="p-2">{s.last_count ?? "—"}</td>
               <td className="p-2">
-                {s.consecutive_failures > 0 ? (
-                  <Badge variant="destructive">{s.consecutive_failures}</Badge>
-                ) : (
-                  "0"
-                )}
+                {s.consecutive_failures > 0 ? <Badge variant="destructive">{s.consecutive_failures}</Badge> : "0"}
               </td>
               <td className="p-2">
                 <div className="flex gap-1">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => testSource.mutate(s.key)}
-                    title="Test"
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => testSource.mutate(s.key)} title="Test">
                     <TestTube className="h-3 w-3" />
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => runSource.mutate(s.key)}
-                    title="Run"
-                  >
+                  <Button variant="ghost" size="sm" onClick={() => runSource.mutate(s.key)} title="Run">
                     <Play className="h-3 w-3" />
                   </Button>
                 </div>
@@ -145,9 +108,7 @@ function SourcesTab() {
               <Alert key={s.key} variant="destructive">
                 <AlertDescription>
                   <strong>{s.key}:</strong> {s.last_error}
-                  {s.paused_reason && (
-                    <span className="ml-2 text-xs">({s.paused_reason})</span>
-                  )}
+                  {s.paused_reason && <span className="ml-2 text-xs">({s.paused_reason})</span>}
                 </AlertDescription>
               </Alert>
             ))}
@@ -190,27 +151,15 @@ function RunsTab() {
               {(workerRuns ?? []).map((r) => (
                 <tr key={r.id} className="border-b">
                   <td className="p-2">
-                    <Badge
-                      variant={
-                        r.status === "failed" ? "destructive" : "default"
-                      }
-                    >
-                      {r.status}
-                    </Badge>
+                    <Badge variant={r.status === "failed" ? "destructive" : "default"}>{r.status}</Badge>
                   </td>
                   <td className="p-2">{r.trigger}</td>
                   <td className="p-2">{r.tasks_succeeded}</td>
                   <td className="p-2">{r.tasks_failed}</td>
-                  <td className="p-2 text-muted-foreground">
-                    {timeAgo(r.started_at)}
-                  </td>
+                  <td className="p-2 text-muted-foreground">{timeAgo(r.started_at)}</td>
                   <td className="p-2">
                     {r.gh_run_url && (
-                      <a
-                        href={r.gh_run_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
+                      <a href={r.gh_run_url} target="_blank" rel="noopener noreferrer">
                         <ExternalLink className="h-3 w-3" />
                       </a>
                     )}
@@ -254,11 +203,13 @@ function RunsTab() {
                     </Badge>
                   </td>
                   <td className="p-2">{r.fetched}</td>
-                  <td className="p-2">{r.inserted} / {r.updated}</td>
-                  <td className="p-2 max-w-xs truncate text-xs text-muted-foreground" title={r.error ?? ""}>{r.error ?? "—"}</td>
-                  <td className="p-2 text-muted-foreground">
-                    {timeAgo(r.started_at)}
+                  <td className="p-2">
+                    {r.inserted} / {r.updated}
                   </td>
+                  <td className="p-2 max-w-xs truncate text-xs text-muted-foreground" title={r.error ?? ""}>
+                    {r.error ?? "—"}
+                  </td>
+                  <td className="p-2 text-muted-foreground">{timeAgo(r.started_at)}</td>
                 </tr>
               ))}
             </tbody>
@@ -287,11 +238,7 @@ function TasksTab() {
   if (isLoading) return <Skeleton className="h-64" />;
 
   if (!tasks?.length) {
-    return (
-      <div className="text-center py-8 text-muted-foreground">
-        No dead tasks
-      </div>
-    );
+    return <div className="text-center py-8 text-muted-foreground">No dead tasks</div>;
   }
 
   return (
@@ -317,18 +264,10 @@ function TasksTab() {
               <td className="p-2">
                 {t.attempts}/{t.max_attempts}
               </td>
-              <td className="p-2 text-xs text-muted-foreground max-w-xs truncate">
-                {t.last_error}
-              </td>
-              <td className="p-2 text-muted-foreground">
-                {timeAgo(t.created_at)}
-              </td>
+              <td className="p-2 text-xs text-muted-foreground max-w-xs truncate">{t.last_error}</td>
+              <td className="p-2 text-muted-foreground">{timeAgo(t.created_at)}</td>
               <td className="p-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => requeue.mutate(t.id)}
-                >
+                <Button variant="outline" size="sm" onClick={() => requeue.mutate(t.id)}>
                   <RefreshCw className="h-3 w-3 mr-1" />
                   Requeue
                 </Button>
@@ -400,15 +339,8 @@ function AlertsTab() {
   return (
     <div className="space-y-3">
       {alerts.map((a, i) => (
-        <Alert
-          key={i}
-          variant={a.level === "error" ? "destructive" : "default"}
-        >
-          {a.level === "error" ? (
-            <XCircle className="h-4 w-4" />
-          ) : (
-            <AlertTriangle className="h-4 w-4" />
-          )}
+        <Alert key={i} variant={a.level === "error" ? "destructive" : "default"}>
+          {a.level === "error" ? <XCircle className="h-4 w-4" /> : <AlertTriangle className="h-4 w-4" />}
           <AlertDescription>
             <strong>{a.message}</strong>
           </AlertDescription>
@@ -420,8 +352,8 @@ function AlertsTab() {
 
 export default function AdminPage() {
   return (
-    <div className="p-4 md:p-6 space-y-4">
-      <h1 className="text-2xl font-bold">Admin Dashboard</h1>
+    <div className="mx-auto max-w-6xl space-y-4 px-4 py-8 md:px-8">
+      <h1 className="text-2xl font-bold">Sources and runs</h1>
       <Tabs defaultValue="sources">
         <TabsList>
           <TabsTrigger value="sources">Sources</TabsTrigger>

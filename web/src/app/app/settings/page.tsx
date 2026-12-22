@@ -7,13 +7,12 @@ import { api, errorMessage } from "@/lib/api";
 import { useAuth } from "@/lib/providers";
 import type { MatchPrefs, MatchWeights, Settings } from "@/lib/types";
 import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader, Section } from "@/components/section";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
-import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -83,7 +82,8 @@ export default function SettingsPage() {
     );
   }
 
-  if (!current) return <p className="p-6 text-muted-foreground">We couldn&apos;t load your settings. Please refresh.</p>;
+  if (!current)
+    return <p className="p-6 text-muted-foreground">We couldn&apos;t load your settings. Please refresh.</p>;
 
   const weights = current.match_weights;
   const prefs = current.match_prefs;
@@ -102,56 +102,47 @@ export default function SettingsPage() {
   ] as const;
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-3xl">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <Button onClick={() => save.mutate(current)} disabled={!draft || weightSum !== 100 || save.isPending}>
+    <div className="mx-auto max-w-5xl px-4 pb-10 md:px-8">
+      <PageHeader title="Settings">
+        <Button
+          variant={draft ? "signal" : "outline"}
+          onClick={() => save.mutate(current)}
+          disabled={!draft || weightSum !== 100 || save.isPending}
+        >
           {draft ? "Save changes" : "Saved"}
         </Button>
-      </div>
+      </PageHeader>
 
       {/* Match weights */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">
-            Match weights
-            <span className="ml-2 text-sm font-normal text-muted-foreground">
-              (total {weightSum})
-            </span>
-            {weightSum !== 100 && (
-              <Badge variant="destructive" className="ml-2 text-xs">
-                Must equal 100
-              </Badge>
-            )}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <Section title="Match weights" description="How much each part counts towards a job's score.">
+        <div className="space-y-4">
+          <p className={`text-sm ${weightSum === 100 ? "text-muted-foreground" : "font-semibold text-destructive"}`}>
+            Total {weightSum}
+            {weightSum !== 100 && ". It must be 100 before you can save."}
+          </p>
           {WEIGHT_KEYS.map(({ key, label }) => (
             <div key={key} className="space-y-1">
               <div className="flex justify-between text-sm">
                 <span>{label}</span>
-                <span className="text-muted-foreground">{weights[key]}</span>
+                <span className="font-mono">{weights[key]}</span>
               </div>
               <Slider
                 aria-label={label}
                 value={[weights[key]]}
-                onValueChange={(v) => 
+                onValueChange={(v) =>
                   setDraft({ ...current, match_weights: { ...weights, [key]: Array.isArray(v) ? v[0] : v } })
                 }
                 min={0}
-                max={100}
+                max={60}
                 step={5}
               />
             </div>
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Match filters</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <Section title="Match filters" description="Which scored jobs reach your feed.">
+        <div className="space-y-4">
           <p className="text-sm text-muted-foreground">
             Target roles, locations and salary are on{" "}
             <Link href="/app/profile" className="underline">
@@ -196,52 +187,43 @@ export default function SettingsPage() {
           {lists.map(({ key, label }) => (
             <ChipInput key={key} label={label} values={prefs[key]} onChange={(v) => setPrefs({ [key]: v })} />
           ))}
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       {/* Account */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Account</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
+      <Section title="Account">
+        <div className="space-y-3">
           <Button
             variant="outline"
-            onClick={() => api.download("/me/export", "jobpilot-export.json").catch((e) => toast.error(errorMessage(e)))}
+            onClick={() =>
+              api.download("/me/export", "jobpilot-export.json").catch((e) => toast.error(errorMessage(e)))
+            }
           >
             <Download className="h-4 w-4 mr-1" />
             Export my data
           </Button>
           <div>
-            <Button
-              variant="destructive"
-              onClick={() => setDeleteOpen(true)}
-            >
+            <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
               <Trash2 className="h-4 w-4 mr-1" />
               Delete account
             </Button>
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </Section>
 
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Delete account</DialogTitle>
             <DialogDescription>
-              This will permanently delete your account and all data. This cannot
-              be undone.
+              This will permanently delete your account and all data. This cannot be undone.
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteOpen(false)}>
               Cancel
             </Button>
-            <Button
-              variant="destructive"
-              onClick={() => deleteAccount.mutate()}
-              disabled={deleteAccount.isPending}
-            >
+            <Button variant="destructive" onClick={() => deleteAccount.mutate()} disabled={deleteAccount.isPending}>
               Delete forever
             </Button>
           </DialogFooter>

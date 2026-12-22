@@ -29,8 +29,15 @@ export default function AdminLayout({ children }: LayoutProps<"/admin">) {
 
   return (
     <div className="min-h-screen">
-      <header className="border-b px-4 h-14 flex items-center gap-3">
-        <Button variant="ghost" size="icon" render={<Link href="/app" />}>
+      <header className="bg-sidebar text-sidebar-accent-foreground px-4 h-14 flex items-center gap-3">
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Back to the app"
+          className="hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          render={<Link href="/app" />}
+          nativeButton={false}
+        >
           <ArrowLeft className="h-4 w-4" />
         </Button>
         <Shield className="h-5 w-5" />

@@ -4,7 +4,9 @@ export function detailMessage(body: unknown, fallback = "Request failed"): strin
   const d = (body as { detail?: unknown } | null)?.detail;
   if (typeof d === "string") return d;
   if (Array.isArray(d)) {
-    const msgs = d.map((x) => (x && typeof x === "object" && "msg" in x ? String((x as { msg: unknown }).msg) : null)).filter(Boolean);
+    const msgs = d
+      .map((x) => (x && typeof x === "object" && "msg" in x ? String((x as { msg: unknown }).msg) : null))
+      .filter(Boolean);
     if (msgs.length) return msgs.join("; ");
   }
   return fallback;
@@ -93,8 +95,7 @@ export const api = {
 
   delete: <T>(path: string) => request<T>(path, { method: "DELETE" }),
 
-  upload: <T>(path: string, formData: FormData) =>
-    request<T>(path, { method: "POST", body: formData }),
+  upload: <T>(path: string, formData: FormData) => request<T>(path, { method: "POST", body: formData }),
 
   stream: (path: string, body?: unknown) => {
     const headers: Record<string, string> = {};

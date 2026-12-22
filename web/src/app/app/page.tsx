@@ -1,26 +1,14 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api";
-import type { FollowUp, Overview } from "@/lib/types";
-import { timeAgo } from "@/lib/format";
-import { ScoreRing } from "@/components/score-ring";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Skeleton } from "@/components/ui/skeleton";
 import Link from "next/link";
-import {
-  Briefcase,
-  Target,
-  Bookmark,
-  Send,
-  Sparkles,
-  AlertTriangle,
-  CheckCircle,
-  MessagesSquare,
-} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, ArrowRight } from "lucide-react";
+import { JobRow } from "@/components/job-row";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { api } from "@/lib/api";
+import { formatDate, timeAgo } from "@/lib/format";
+import type { FollowUp, Overview } from "@/lib/types";
 
 export default function OverviewPage() {
   const { data, isLoading, refetch } = useQuery({
@@ -30,13 +18,10 @@ export default function OverviewPage() {
 
   if (isLoading) {
     return (
-      <div className="p-4 md:p-6 space-y-6">
-        <Skeleton className="h-8 w-48" />
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-          {Array.from({ length: 5 }).map((_, i) => (
-            <Skeleton key={i} className="h-28" />
-          ))}
-        </div>
+      <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 md:px-8">
+        <Skeleton className="h-10 w-80 max-w-full" />
+        <Skeleton className="h-28" />
+        <Skeleton className="h-96" />
       </div>
     );
   }
@@ -53,134 +38,118 @@ export default function OverviewPage() {
   }
 
   const { counts, sync } = data;
-  const stats = [
-    { label: "Matches", value: counts.visible_matches, icon: Target, href: "/app/jobs" },
-    { label: "Saved", value: counts.saved, icon: Bookmark, href: "/app/jobs?saved=true" },
-    { label: "Applications", value: counts.applications, icon: Briefcase, href: "/app/applications" },
-    { label: "Applied", value: counts.applied, icon: Send, href: "/app/applications" },
-    { label: "Interviews", value: counts.interviews, icon: MessagesSquare, href: "/app/applications" },
+  const stages = [
+    { label: "Saved", value: counts.saved, href: "/app/jobs?saved=true" },
+    { label: "Tracked", value: counts.applications, href: "/app/applications" },
+    { label: "Applied", value: counts.applied, href: "/app/applications" },
+    { label: "Interviews", value: counts.interviews, href: "/app/applications" },
+    { label: "Offers", value: counts.offers, href: "/app/applications" },
   ];
   const enabled = sync.sources.filter((s) => s.enabled);
   const paused = enabled.filter((s) => s.paused).length;
   const followUps = data.follow_ups as unknown as FollowUp[];
+  const n = counts.visible_matches;
 
   return (
-    <div className="p-4 md:p-6 space-y-6">
-      <h1 className="text-2xl font-bold">Overview</h1>
-
-      {!data.profile_complete && (
-        <Alert>
-          <Sparkles className="h-4 w-4" />
-          <AlertDescription>
-            <span>
-              Add your skills, target roles and location to get better matches.{" "}
-              <Link href="/onboarding" className="underline">
-                Finish your profile
-              </Link>
-            </span>
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {sync.overdue && (
-        <Alert variant="destructive">
-          <AlertTriangle className="h-4 w-4" />
-          <AlertDescription>
-            Job discovery is delayed
-            {sync.last_successful_run_at ? `. Last updated ${timeAgo(sync.last_successful_run_at)}.` : "."}
-          </AlertDescription>
-        </Alert>
-      )}
-
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-        {stats.map((s) => (
-          <Link key={s.label} href={s.href}>
-            <Card className="hover:border-primary/50 transition-colors cursor-pointer">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium text-muted-foreground flex items-center gap-2">
-                  <s.icon className="h-4 w-4" />
-                  {s.label}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="text-2xl font-bold">{s.value.toLocaleString()}</div>
-              </CardContent>
-            </Card>
-          </Link>
-        ))}
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Top matches</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-1">
-          {data.top_matches.length === 0 && (
-            <p className="text-sm text-muted-foreground">
-              No matches yet. {data.next_run_hint ?? "Complete your profile to see jobs here."}
-            </p>
-          )}
-          {data.top_matches.map((job) => (
-            <Link
-              key={job.id}
-              href={`/app/job?id=${job.id}`}
-              className="flex items-center gap-3 rounded-md p-2 hover:bg-accent"
-            >
-              {job.match && <ScoreRing score={job.match.score} size={36} />}
-              <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{job.title}</p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {[job.company?.name, job.location].filter(Boolean).join(" · ")}
-                </p>
-              </div>
-            </Link>
-          ))}
-        </CardContent>
-      </Card>
-
-      {followUps.length > 0 && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Follow-ups</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-1">
-            {followUps.map((f) => (
-              <Link
-                key={f.application_id}
-                href={`/app/application?id=${f.application_id}`}
-                className="flex items-center justify-between gap-3 rounded-md p-2 text-sm hover:bg-accent"
-              >
-                <span className="truncate">{f.job_title}</span>
-                <Badge variant={f.overdue ? "destructive" : "secondary"}>
-                  {f.next_follow_up_at && new Date(f.next_follow_up_at).toLocaleDateString()}
-                </Badge>
-              </Link>
-            ))}
-          </CardContent>
-        </Card>
-      )}
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Job sources</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-2 text-sm">
-          <div className="flex items-center gap-2">
-            <CheckCircle className="h-4 w-4 text-green-500" />
-            {enabled.length - paused} of {sync.sources.length} sources active
-            {paused > 0 && <Badge variant="secondary">{paused} paused</Badge>}
-          </div>
-          <p className="text-muted-foreground">
-            Last sync: {timeAgo(sync.last_successful_run_at, "not yet")}
+    <div className="mx-auto max-w-6xl px-4 py-8 md:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold">
+            {n === 0
+              ? "No matches yet"
+              : `${n.toLocaleString()} ${n === 1 ? "job matches" : "jobs match"} your profile`}
+          </h1>
+          <p className="mt-1.5 text-muted-foreground">
+            {sync.last_successful_run_at
+              ? `Updated ${timeAgo(sync.last_successful_run_at)}`
+              : "Waiting for the first update"}
             {data.next_run_hint && `. ${data.next_run_hint}`}
           </p>
-        </CardContent>
-      </Card>
+        </div>
+        <Button variant="signal" size="lg" render={<Link href="/app/jobs" />} nativeButton={false}>
+          Browse jobs
+          <ArrowRight />
+        </Button>
+      </header>
 
-      <div className="flex flex-wrap gap-3">
-        <Button render={<Link href="/app/jobs" />} nativeButton={false}>Discover jobs</Button>
-        <Button variant="outline" render={<Link href="/app/applications" />} nativeButton={false}>Applications</Button>
-        <Button variant="outline" render={<Link href="/app/profile" />} nativeButton={false}>Profile</Button>
+      {!data.profile_complete && (
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-signal/15 px-4 py-3 text-sm">
+          <p>Add your skills, target roles and location to get better matches.</p>
+          <Link href="/onboarding" className="font-semibold underline underline-offset-4">
+            Finish your profile
+          </Link>
+        </div>
+      )}
+      {sync.overdue && (
+        <p className="mt-6 flex items-center gap-2 text-sm text-destructive">
+          <AlertTriangle className="size-4 shrink-0" />
+          Job updates are running late, so newer openings may be missing.
+        </p>
+      )}
+
+      <nav aria-label="Your pipeline" className="mt-8 grid grid-cols-5 divide-x rounded-lg border bg-card">
+        {stages.map((s) => (
+          <Link
+            key={s.label}
+            href={s.href}
+            className="min-w-0 px-2 py-4 transition-colors first:rounded-l-lg last:rounded-r-lg hover:bg-accent sm:px-5"
+          >
+            <span className={`block font-mono text-2xl sm:text-3xl ${s.value ? "font-bold" : "text-muted-foreground"}`}>
+              {s.value}
+            </span>
+            <span className="mt-1 block truncate text-xs text-muted-foreground sm:text-sm">{s.label}</span>
+          </Link>
+        ))}
+      </nav>
+
+      <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_18rem]">
+        <section className="min-w-0">
+          <h2 className="mb-2 text-lg font-semibold">Top matches</h2>
+          {data.top_matches.length === 0 ? (
+            <p className="text-muted-foreground">Jobs appear here once your profile has skills and target roles.</p>
+          ) : (
+            <div className="-mx-3 divide-y">
+              {data.top_matches.map((job) => (
+                <div key={job.id} className="py-1">
+                  <JobRow job={job} actions={false} />
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <aside className="space-y-8 text-sm">
+          <section>
+            <h2 className="mb-2 text-lg font-semibold">Follow-ups</h2>
+            {followUps.length === 0 ? (
+              <p className="text-muted-foreground">Set a follow-up date on an application to see it here.</p>
+            ) : (
+              <ul className="divide-y">
+                {followUps.map((f) => (
+                  <li key={f.application_id}>
+                    <Link
+                      href={`/app/application?id=${f.application_id}`}
+                      className="flex justify-between gap-3 py-2.5 hover:underline"
+                    >
+                      <span className="truncate">{f.job_title}</span>
+                      <span
+                        className={`shrink-0 ${f.overdue ? "font-semibold text-destructive" : "text-muted-foreground"}`}
+                      >
+                        {formatDate(f.next_follow_up_at)}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+          <section>
+            <h2 className="mb-2 text-lg font-semibold">Job sources</h2>
+            <p className="text-muted-foreground">
+              Watching {enabled.length - paused} sources{paused > 0 && `, ${paused} paused after errors`}.
+            </p>
+          </section>
+        </aside>
       </div>
     </div>
   );

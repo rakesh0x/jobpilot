@@ -1,40 +1,21 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  Search,
-  SlidersHorizontal,
-  Bookmark,
-  BookmarkCheck,
-  EyeOff,
-  Eye,
-  ExternalLink,
-  FileText,
-  RefreshCw,
-  Loader2,
-} from "lucide-react";
+import { BookmarkCheck, EyeOff, Loader2, RefreshCw, Search, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
 import { SimpleSelect } from "@/components/simple-select";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Separator } from "@/components/ui/separator";
-import { ScoreRing } from "@/components/score-ring";
-import { useJobs, useOptimisticToggle } from "@/hooks/use-jobs";
+import { JobDetail } from "@/components/job-detail";
+import { JobRow } from "@/components/job-row";
+import { useJobs } from "@/hooks/use-jobs";
 import { api, errorMessage } from "@/lib/api";
 import {
   EMPLOYMENT_OPTIONS,
@@ -42,31 +23,9 @@ import {
   REMOTE_OPTIONS,
   type DiscoveryRequest,
   type DiscoveryStart,
-  type JobCard,
 } from "@/lib/types";
-import { humanize, timeAgo } from "@/lib/format";
+import { humanize, SOURCE_NAMES } from "@/lib/format";
 import { toast } from "sonner";
-
-function formatSalary(job: JobCard): string | null {
-  if (!job.salary_min && !job.salary_max) return null;
-  const cur = job.salary_currency ? `${job.salary_currency} ` : ""; // never guess a currency
-  const fmt = (n: number) => {
-    if (n >= 1000) return `${Math.round(n / 1000)}k`;
-    return String(n);
-  };
-  if (job.salary_min && job.salary_max)
-    return `${cur}${fmt(job.salary_min)}–${fmt(job.salary_max)}`;
-  if (job.salary_min) return `${cur}${fmt(job.salary_min)}+`;
-  return `${cur}up to ${fmt(job.salary_max!)}`;
-}
-
-const DISCOVERY_STATUS_COLORS: Record<string, string> = {
-  queued: "bg-yellow-500/10 text-yellow-700 dark:text-yellow-400",
-  running: "bg-blue-500/10 text-blue-700 dark:text-blue-400",
-  completed: "bg-green-500/10 text-green-700 dark:text-green-400",
-  partially_completed: "bg-orange-500/10 text-orange-700 dark:text-orange-400",
-  failed: "bg-red-500/10 text-red-700 dark:text-red-400",
-};
 
 interface Filters {
   q: string;
@@ -112,51 +71,15 @@ const POSTED_OPTIONS = [
   { value: "14", label: "14 days" },
   { value: "30", label: "30 days" },
 ];
-const SOURCE_NAMES: Record<string, string> = {
-  greenhouse: "Greenhouse",
-  lever: "Lever",
-  ashby: "Ashby",
-  workable: "Workable",
-  smartrecruiters: "SmartRecruiters",
-  yc: "Y Combinator",
-  hn: "Hacker News",
-  remotive: "Remotive",
-  remoteok: "RemoteOK",
-  jobicy: "Jobicy",
-  himalayas: "Himalayas",
-  wwr: "We Work Remotely",
-  workingnomads: "Working Nomads",
-  tavily_linkedin: "LinkedIn",
-  tavily_indeed: "Indeed",
-};
 const SOURCE_OPTIONS = [ANY, ...Object.entries(SOURCE_NAMES).map(([value, label]) => ({ value, label }))];
 
-function FilterPanel({
-  filters,
-  onChange,
-}: {
-  filters: Filters;
-  onChange: (f: Filters) => void;
-}) {
-  const set = <K extends keyof Filters>(key: K, val: Filters[K]) =>
-    onChange({ ...filters, [key]: val });
+function FilterPanel({ filters, onChange }: { filters: Filters; onChange: (f: Filters) => void }) {
+  const set = <K extends keyof Filters>(key: K, val: Filters[K]) => onChange({ ...filters, [key]: val });
 
   return (
-    <div className="space-y-4 py-2">
+    <div className="space-y-5 px-4 pb-6">
       <div>
-        <Label className="text-xs font-medium">Search</Label>
-        <div className="relative mt-1">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search jobs..."
-            value={filters.q}
-            onChange={(e) => set("q", e.target.value)}
-            className="pl-8"
-          />
-        </div>
-      </div>
-      <div>
-        <Label className="text-xs font-medium">Skills</Label>
+        <Label className="text-sm font-medium">Skills</Label>
         <Input
           placeholder="e.g. Python, React"
           value={filters.skills}
@@ -165,7 +88,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Location</Label>
+        <Label className="text-sm font-medium">Location</Label>
         <Input
           placeholder="e.g. San Francisco"
           value={filters.location}
@@ -174,7 +97,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Remote</Label>
+        <Label className="text-sm font-medium">Remote</Label>
         <SimpleSelect
           label="Remote"
           className="mt-1 w-full"
@@ -184,7 +107,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Employment Type</Label>
+        <Label className="text-sm font-medium">Employment type</Label>
         <SimpleSelect
           label="Type"
           className="mt-1 w-full"
@@ -194,7 +117,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Level</Label>
+        <Label className="text-sm font-medium">Level</Label>
         <SimpleSelect
           label="Level"
           className="mt-1 w-full"
@@ -204,7 +127,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Source</Label>
+        <Label className="text-sm font-medium">Source</Label>
         <SimpleSelect
           label="Source"
           className="mt-1 w-full"
@@ -214,9 +137,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">
-          Min score: {filters.min_score || "your default"}
-        </Label>
+        <Label className="text-sm font-medium">Min score: {filters.min_score || "your default"}</Label>
         <Slider
           value={filters.min_score}
           onValueChange={(v) => set("min_score", typeof v === "number" ? v : (v as readonly number[])[0])}
@@ -227,7 +148,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Posted within</Label>
+        <Label className="text-sm font-medium">Posted within</Label>
         <SimpleSelect
           label="Posted within"
           className="mt-1 w-full"
@@ -237,7 +158,7 @@ function FilterPanel({
         />
       </div>
       <div>
-        <Label className="text-xs font-medium">Sort</Label>
+        <Label className="text-sm font-medium">Sort</Label>
         <SimpleSelect
           label="Sort"
           className="mt-1 w-full"
@@ -248,15 +169,12 @@ function FilterPanel({
       </div>
       <Separator />
       <div className="flex items-center justify-between">
-        <Label className="text-xs font-medium">Include old listings</Label>
-        <Switch
-          checked={filters.include_stale}
-          onCheckedChange={(v) => set("include_stale", v)}
-        />
+        <Label className="text-sm font-medium">Include old listings</Label>
+        <Switch checked={filters.include_stale} onCheckedChange={(v) => set("include_stale", v)} />
       </div>
       <Separator />
       <div className="space-y-2">
-        <Label className="text-xs font-medium">Quick filters</Label>
+        <Label className="text-sm font-medium">Quick filters</Label>
         <div className="flex gap-2">
           <Button
             variant={filters.saved ? "default" : "outline"}
@@ -277,157 +195,6 @@ function FilterPanel({
         </div>
       </div>
     </div>
-  );
-}
-
-function JobCardItem({
-  job,
-  selected,
-  onSelect,
-}: {
-  job: JobCard;
-  selected: boolean;
-  onSelect: () => void;
-}) {
-  const saveMut = useOptimisticToggle("saved", job.saved ? "unsave" : "save");
-  const hideMut = useOptimisticToggle("hidden", job.hidden ? "unhide" : "hide");
-  const salary = formatSalary(job);
-  const freshness = job.posted_at
-    ? `posted ${timeAgo(job.posted_at)}`
-    : `found ${timeAgo(job.first_discovered_at)}`;
-
-  return (
-    <Card
-      className={`p-4 cursor-pointer transition-colors hover:bg-accent/50 ${
-        selected ? "ring-2 ring-primary" : ""
-      } ${job.is_stale ? "opacity-70" : ""}`}
-      onClick={onSelect}
-      tabIndex={0}
-    >
-      <div className="flex gap-3">
-        {job.match && (
-          <ScoreRing score={Math.round(job.match.score)} />
-        )}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <h3 className="font-semibold text-sm truncate">
-                <Link href={`/app/job?id=${job.id}`} className="hover:underline">
-                  {job.title}
-                </Link>
-              </h3>
-              <p className="text-sm text-muted-foreground truncate">
-                {job.company?.name}
-              </p>
-            </div>
-            <div className="flex shrink-0 gap-1">
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7"
-                aria-label={job.saved ? "Unsave job" : "Save job"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  saveMut.mutate(job.id);
-                }}
-              >
-                {job.saved ? (
-                  <BookmarkCheck className="h-4 w-4 text-primary" />
-                ) : (
-                  <Bookmark className="h-4 w-4" />
-                )}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-7 w-7"
-                aria-label={job.hidden ? "Unhide job" : "Hide job"}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  hideMut.mutate(job.id);
-                }}
-              >
-                {job.hidden ? (
-                  <Eye className="h-4 w-4" />
-                ) : (
-                  <EyeOff className="h-4 w-4" />
-                )}
-              </Button>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-            {job.location && (
-              <Badge variant="secondary" className="text-xs">
-                {job.location}
-              </Badge>
-            )}
-            {job.remote_type && (
-              <Badge variant="outline" className="text-xs capitalize">
-                {humanize(job.remote_type)}
-              </Badge>
-            )}
-            {job.employment_type && (
-              <Badge variant="outline" className="text-xs capitalize">
-                {humanize(job.employment_type)}
-              </Badge>
-            )}
-            {salary && (
-              <Badge variant="secondary" className="text-xs">
-                {salary}
-              </Badge>
-            )}
-            {job.is_stale && (
-              <Badge variant="destructive" className="text-xs">
-                Old listing
-              </Badge>
-            )}
-            {job.confidence_band && (
-              <Badge
-                variant="outline"
-                className="text-xs"
-              >
-                {job.confidence_band} confidence
-              </Badge>
-            )}
-          </div>
-          {job.snippet && (
-            <p className="text-xs text-muted-foreground mt-1.5 line-clamp-2">
-              {job.snippet}
-            </p>
-          )}
-          <div className="flex items-center gap-2 mt-2">
-            <span className="text-xs text-muted-foreground">{freshness}</span>
-            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-              {SOURCE_NAMES[job.source] ?? humanize(job.source)}
-            </Badge>
-          </div>
-          <div className="flex gap-1 mt-2">
-            <Link
-              href={`/app/application?job_id=${job.id}`}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <Button variant="outline" size="sm" className="h-7 text-xs">
-                <FileText className="h-3 w-3 mr-1" />
-                Prepare
-              </Button>
-            </Link>
-            {job.apply_url && (
-              <a
-                href={job.apply_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <Button variant="outline" size="sm" className="h-7 text-xs">
-                  <ExternalLink className="h-3 w-3 mr-1" />
-                  Apply
-                </Button>
-              </a>
-            )}
-          </div>
-        </div>
-      </div>
-    </Card>
   );
 }
 
@@ -462,8 +229,7 @@ function Discover() {
     if (filters.level && filters.level !== "any") f.level = filters.level;
     if (filters.source && filters.source !== "any") f.source = filters.source;
     if (filters.min_score > 0) f.min_score = filters.min_score;
-    if (filters.posted_within && filters.posted_within !== "any")
-      f.posted_within = Number(filters.posted_within);
+    if (filters.posted_within && filters.posted_within !== "any") f.posted_within = Number(filters.posted_within);
     if (filters.include_stale) f.include_stale = true;
     if (filters.sort !== "best_fit") f.sort = filters.sort;
     if (filters.saved) f.saved = true;
@@ -471,13 +237,9 @@ function Discover() {
     return f;
   }, [filters]);
 
-  const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } =
-    useJobs(apiFilters);
+  const { data, isLoading, isError, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = useJobs(apiFilters);
 
-  const allJobs = useMemo(
-    () => data?.pages.flatMap((p) => p.items) ?? [],
-    [data],
-  );
+  const allJobs = useMemo(() => data?.pages.flatMap((p) => p.items) ?? [], [data]);
 
   // Infinite scroll
   useEffect(() => {
@@ -513,20 +275,16 @@ function Discover() {
       } else if (e.key === "s" && allJobs[selectedIdx]) {
         e.preventDefault();
         const job = allJobs[selectedIdx];
-        api.post(`/jobs/${job.id}/${job.saved ? "unsave" : "save"}`).then(() =>
-          qc.invalidateQueries({ queryKey: ["jobs"] }),
-        );
+        api
+          .post(`/jobs/${job.id}/${job.saved ? "unsave" : "save"}`)
+          .then(() => qc.invalidateQueries({ queryKey: ["jobs"] }));
       } else if (e.key === "h" && allJobs[selectedIdx]) {
         e.preventDefault();
         const job = allJobs[selectedIdx];
         if (job.hidden) {
-          api.post(`/jobs/${job.id}/unhide`).then(() =>
-            qc.invalidateQueries({ queryKey: ["jobs"] }),
-          );
+          api.post(`/jobs/${job.id}/unhide`).then(() => qc.invalidateQueries({ queryKey: ["jobs"] }));
         } else {
-          api.post(`/jobs/${job.id}/hide`, { reasons: [] }).then(() =>
-            qc.invalidateQueries({ queryKey: ["jobs"] }),
-          );
+          api.post(`/jobs/${job.id}/hide`, { reasons: [] }).then(() => qc.invalidateQueries({ queryKey: ["jobs"] }));
         }
       } else if (e.key === "Enter" && allJobs[selectedIdx]) {
         e.preventDefault();
@@ -548,8 +306,7 @@ function Discover() {
   // Discovery status
   const { data: discovery } = useQuery({
     queryKey: ["discovery-latest"],
-    queryFn: () =>
-      api.get<DiscoveryRequest | null>("/discovery/latest").catch(() => null),
+    queryFn: () => api.get<DiscoveryRequest | null>("/discovery/latest").catch(() => null),
     refetchInterval: (query) => {
       const d = query.state.data;
       if (d && (d.status === "queued" || d.status === "running")) return 5000;
@@ -571,77 +328,85 @@ function Discover() {
     setSelectedIdx(0);
   }, []);
 
+  const selected = allJobs[selectedIdx];
+  const activeFilters = Object.keys(apiFilters).filter((k) => k !== "q" && k !== "sort").length;
+
+  /** With the preview pane visible a click selects; on small screens it opens the job. */
+  const openInPane = (idx: number) => {
+    if (!window.matchMedia("(min-width: 1024px)").matches) return false;
+    setSelectedIdx(idx);
+    return true;
+  };
+
   return (
-    <div className="flex h-[calc(100dvh-7.5rem)] md:h-dvh">
-      {/* Desktop sidebar */}
-      <aside className="hidden lg:block w-64 shrink-0 overflow-y-auto border-r p-4">
-        <h2 className="font-semibold text-sm mb-2">Filters</h2>
-        <FilterPanel filters={filters} onChange={handleFiltersChange} />
-      </aside>
-
-      {/* Main content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Header */}
-        <div className="flex items-center gap-2 px-4 py-3 border-b shrink-0">
-          {/* Mobile filter button */}
-          <Sheet>
-            <SheetTrigger
-              aria-label="Filters"
-              className="lg:hidden inline-flex items-center justify-center h-8 w-8 rounded-lg border border-border bg-background hover:bg-muted"
-            >
-              <SlidersHorizontal className="h-4 w-4" />
-            </SheetTrigger>
-            <SheetContent side="left" className="w-72 overflow-y-auto">
-              <SheetHeader>
-                <SheetTitle>Filters</SheetTitle>
-              </SheetHeader>
-              <FilterPanel filters={filters} onChange={handleFiltersChange} />
-            </SheetContent>
-          </Sheet>
-
-          <h1 className="font-semibold">Discover</h1>
-
-          <div className="ml-auto flex items-center gap-2">
-            {discovery && (
-              <Badge
-                className={`text-xs ${DISCOVERY_STATUS_COLORS[discovery.status] ?? ""}`}
-                variant="secondary"
-              >
-                {humanize(discovery.status)}
-              </Badge>
-            )}
-            <Button
-              size="sm"
-              onClick={() => startDiscovery.mutate()}
-              disabled={startDiscovery.isPending}
-            >
-              {startDiscovery.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin mr-1" />
-              ) : (
-                <RefreshCw className="h-4 w-4 mr-1" />
-              )}
-              Discover jobs
-            </Button>
-          </div>
+    <div className="flex h-[calc(100dvh-7.5rem)] flex-col md:h-dvh">
+      <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-3">
+        <h1 className="mr-2 hidden text-xl font-bold sm:block">Discover</h1>
+        <div className="relative min-w-40 flex-1 lg:max-w-md">
+          <Search className="absolute top-2.5 left-3 size-4 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            aria-label="Search jobs"
+            placeholder="Title, company or keyword"
+            className="pl-9"
+            value={filters.q}
+            onChange={(e) => handleFiltersChange({ ...filters, q: e.target.value })}
+          />
         </div>
+        <Sheet>
+          <SheetTrigger render={<Button variant="outline" />}>
+            <SlidersHorizontal />
+            Filters
+            {activeFilters > 0 && (
+              <span className="rounded-sm bg-signal px-1.5 font-mono text-xs text-signal-foreground">
+                {activeFilters}
+              </span>
+            )}
+          </SheetTrigger>
+          <SheetContent side="right" className="w-80 overflow-y-auto">
+            <SheetHeader>
+              <SheetTitle className="text-lg font-semibold">Filters</SheetTitle>
+            </SheetHeader>
+            <FilterPanel filters={filters} onChange={handleFiltersChange} />
+            <div className="px-4 pb-6">
+              <Button variant="outline" className="w-full" onClick={() => handleFiltersChange(defaultFilters)}>
+                Clear filters
+              </Button>
+            </div>
+          </SheetContent>
+        </Sheet>
+        <div className="ml-auto flex items-center gap-3">
+          {discovery && (
+            <span className="hidden text-sm text-muted-foreground xl:inline">
+              Last search: {humanize(discovery.status)}
+            </span>
+          )}
+          <Button
+            aria-label="Find new jobs"
+            onClick={() => startDiscovery.mutate()}
+            disabled={startDiscovery.isPending}
+          >
+            {startDiscovery.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+            <span className="hidden sm:inline">Find new jobs</span>
+          </Button>
+        </div>
+      </header>
 
-        {/* Job list */}
-        <div ref={listRef} className="flex-1 overflow-y-auto p-4 space-y-3">
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(20rem,2fr)_3fr]">
+        <div ref={listRef} className="overflow-y-auto p-2 lg:border-r">
           {isLoading &&
-            Array.from({ length: 5 }).map((_, i) => (
-              <Card key={i} className="p-4">
-                <div className="flex gap-3">
-                  <Skeleton className="h-10 w-10 rounded-full" />
-                  <div className="flex-1 space-y-2">
-                    <Skeleton className="h-4 w-48" />
-                    <Skeleton className="h-3 w-32" />
-                    <Skeleton className="h-3 w-full" />
-                  </div>
+            Array.from({ length: 7 }).map((_, i) => (
+              <div key={i} className="flex gap-3.5 px-3 py-3.5">
+                <Skeleton className="size-11 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-3 w-1/2" />
+                  <Skeleton className="h-3 w-2/3" />
                 </div>
-              </Card>
+              </div>
             ))}
           {isError && (
-            <div className="text-center py-12 text-muted-foreground space-y-3">
+            <div className="space-y-3 py-16 text-center text-muted-foreground">
               <p>We couldn&apos;t load jobs.</p>
               <Button variant="outline" onClick={() => refetch()}>
                 Try again
@@ -649,29 +414,28 @@ function Discover() {
             </div>
           )}
           {!isLoading && !isError && allJobs.length === 0 && (
-            <div className="text-center py-12 text-muted-foreground">
-              <p className="text-lg font-medium">No jobs found</p>
-              <p className="text-sm mt-1">
-                Try adjusting your filters or discover new jobs.
-              </p>
+            <div className="space-y-3 px-6 py-16 text-center">
+              <p className="font-semibold">No jobs match these filters</p>
+              <p className="text-sm text-muted-foreground">Clear them, or lower your minimum score in Settings.</p>
+              <Button variant="outline" onClick={() => handleFiltersChange(defaultFilters)}>
+                Clear filters
+              </Button>
             </div>
           )}
           {allJobs.map((job, idx) => (
-            <div key={job.id} data-job-card>
-              <JobCardItem
-                job={job}
-                selected={idx === selectedIdx}
-                onSelect={() => setSelectedIdx(idx)}
-              />
-            </div>
+            <JobRow key={job.id} job={job} selected={idx === selectedIdx} onOpen={() => openInPane(idx)} />
           ))}
           <div ref={sentinelRef} className="h-4" />
-          {isFetchingNextPage && (
-            <div className="flex justify-center py-4">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+          {isFetchingNextPage && <Loader2 className="mx-auto my-4 size-5 animate-spin text-muted-foreground" />}
+        </div>
+
+        <section aria-label="Job preview" className="hidden overflow-y-auto lg:block">
+          {selected && (
+            <div key={selected.id} className="mx-auto max-w-4xl p-6 xl:p-8">
+              <JobDetail id={selected.id} preview />
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );
